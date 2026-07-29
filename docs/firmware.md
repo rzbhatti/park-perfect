@@ -7,24 +7,59 @@ Two files:
 | `firmware/park_perfect/park_perfect.ino` | sensing, filtering, state machine, drawing |
 | `firmware/park_perfect/ws2812_stream.h` | the WS2812B driver |
 
-Footprint: **3054 bytes of flash (46%)** and **129 bytes of RAM (25%)** of the
+Footprint: **3988 bytes of flash (60%)** and **156 bytes of RAM (30%)** of the
 ATtiny85's 6586 usable bytes and 512 bytes respectively.
 
 ## The main loop
 
 ```
-ping once  ->  rolling median  ->  snap/EMA  ->  zone + direction + idle timers
-           ->  build 32-byte bitmap  ->  push to panel only if it changed
-           ->  wait the range-dependent gap
+button events  ->  calibration state machine
+ping once      ->  rolling median  ->  confirmed snap / EMA
+               ->  zone + direction + idle timers
+               ->  build 32-byte bitmap  ->  push to panel only if it changed
+               ->  wait the range-dependent gap, polling the button in 10 ms steps
 ```
 
 Filtering and thresholds are specified in
 [display-behaviour.md](display-behaviour.md). Everything tunable is a named
-constant in the first 90 lines of the sketch — thresholds in centimetres,
-brightness, deadbands, and the blink rate.
+constant in the first part of the sketch — brightness, deadbands, hold and
+timeout durations, the blink rate — except the three colour thresholds, which
+are **variables derived from the calibrated stop distance** (see below).
 
 Frames are pushed **only when the picture changes**. WS2812B pixels hold their
 last value indefinitely, so a static display costs nothing to maintain.
+
+## Calibration and persistence
+
+The user-facing sequence is in
+[display-behaviour.md](display-behaviour.md#field-calibration); these are the
+mechanics.
+
+**One stored value.** The calibrated stop distance `stopCm` (default 30) is
+the only persistent setting. Everything else derives from it on boot and after
+each capture: `redCm = stopCm + 6`, `blinkCm = stopCm − 5`, and the orange
+onset stays at its 76 cm default unless a large `stopCm` would crowd it, in
+which case it auto-raises to `redCm + 20`.
+
+**EEPROM record** — 3 bytes at address 0: `{ magic 0x50, stopCm, check }`,
+`check = magic ^ stopCm ^ 0xFF`, written with `eeprom_update_block`. A read is
+accepted only if magic and checksum match *and* the value is inside the
+10–100 cm sanity window. The checksum is the primary defence, not
+belt-and-braces: an EEPROM write during a supply sag can corrupt the cell,
+brown-out detection is typically fused off on these boards, and without an ISP
+header the fuses cannot be changed — corruption must be detected because it
+cannot be prevented. A blank EEPROM fails the magic and reads as "never
+calibrated".
+
+**Button handling without an interrupt.** The loop's wait is a series of
+10 ms `delay()` steps, each followed by a button sample — so a press cannot
+vanish into a sleep (the blanked-idle wait is 300 ms, longer than a typical
+press). Debounce is 3 agreeing samples (30 ms). A long press fires its event
+*while still held* at the 2 s mark, so entering calibration gives immediate
+visual feedback; the following release is swallowed. A pin-change interrupt
+would also have worked, but the design is deliberately ISR-free — interrupts
+are already disabled for ~8 ms during every frame push, and a polled design
+has nothing to race with.
 
 ## The RAM problem, and how it is solved
 

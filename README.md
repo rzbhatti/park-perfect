@@ -46,10 +46,8 @@ Back out and the arrow **flips to point downward** and walks back down, running
 the colours in reverse. Stand still for 10 seconds and the panel goes dark; move
 again and it wakes instantly.
 
-The distances above are the defaults. **The stop band is set in the field with
-the push button**: hold it for 2 seconds (a blue disk fills the bottom of the
-panel), park at the perfect spot, press again — the device centres the stop
-band on that spot and remembers it across power cycles. No computer involved.
+The distances above are the defaults — the stop band is set in the field with
+the push button, no computer involved. See **[Calibrating](#calibrating)**.
 
 Full detail, including the pixel geometry and the filtering that keeps the
 display steady: **[docs/display-behaviour.md](docs/display-behaviour.md)**.
@@ -102,6 +100,29 @@ git clone https://github.com/rzbhatti/park-perfect.git
 That last point is the one that catches everybody. Step-by-step, plus the
 bring-up sequence for testing each subsystem on its own:
 **[docs/build-and-flash.md](docs/build-and-flash.md)**.
+
+## Calibrating
+
+Out of the box the stop band is centred **30 cm** from the sensor. To set your
+own, once the device is mounted:
+
+1. **Hold the button for 2 seconds.** A **blue disk** fills the bottom of the
+   panel — calibration mode. Blue appears nowhere else, so there is no
+   mistaking it.
+2. **Park the car at the perfect spot** — exactly where it should sit
+   day-to-day.
+3. **Press the button briefly.** Three **blue flashes**: saved. The stop band
+   is now centred on your spot — solid red begins 6 cm before it, blinking
+   5 cm past it — and it survives power cycles.
+4. Three **red flashes** instead means the capture was rejected: the sensor
+   saw nothing, or the reading was outside 10–100 cm. The old setting is kept —
+   reposition and press again.
+5. Changed your mind? **Wait 30 seconds**, or hold the button for 2 seconds
+   again — calibration exits without changing anything.
+
+One caution: **never hold the button while plugging the board in, or during an
+upload** — it shares a USB data line, and holding it low blocks the bootloader
+(details in [docs/hardware.md](docs/hardware.md)).
 
 ## Repository layout
 
