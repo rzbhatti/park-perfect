@@ -8,13 +8,13 @@
 | HC-SR04 ranging | `bringup/hcsr04_test` | ✅ blink rate tracks distance on P1/P2 |
 | Panel pixel layout | `bringup/ws2812_layout_test` | ✅ 8 wide × 32 tall, pixel 0 bottom-left, serpentine upward |
 | Display — dot, colours, idle blanking | `park_perfect` | ✅ solid dot renders, colours correct, blanking works |
-| Display — green arrow band | `park_perfect` | ⏳ fix committed, **awaiting retest** |
+| Display — green arrow band | `park_perfect` | ✅ arrow climbs in green across 260–76 cm, confirmed against a car |
 | Push button field calibration | — | ❌ designed, not built |
 
-### The green arrow band
+### The green arrow band — fixed
 
 The band from 260 cm to 76 cm, where the arrow climbs in green, did not appear in
-the first build. Two causes, both since fixed:
+the first build. Two causes, both in the filter chain:
 
 - The `NO_ECHO` sentinel was fed into the median filter, so **one dropped ping out
   of three outvoted two good readings**. Dropouts are frequent at range, so the
@@ -22,14 +22,19 @@ the first build. Two causes, both since fixed:
 - When a valid reading did arrive, the smoothing filter **slid** from the sentinel
   down to the truth, sweeping through the band in a fraction of a second.
 
-The fix is in `park_perfect.ino` and compiles, but has not been confirmed on
-hardware yet.
+Both are fixed in `park_perfect.ino` — failed pings are excluded from the median
+rather than voting in it, and the filter snaps rather than slides when a target
+appears or disappears. **Confirmed on hardware against a car**: the arrow enters
+at the bottom around 260 cm and climbs in green through the full band, with no
+threshold changes needed.
 
-Part of the original symptom may also be physical rather than a code fault: an
-HC-SR04 gets weak, intermittent echoes off a person at 2.5 m, where a car's broad
-flat panel reflects cleanly. If green still proves unreliable against an actual
-car, the fallback is to lower `FAR_CM` to about 200 cm so the arrow's travel sits
-within the range that reliably returns echoes.
+That also settles the open question of whether part of the symptom was physical.
+An HC-SR04 gets weak, intermittent echoes off a *person* at 2.5 m, which is what
+the band was first tested with; a car's broad flat panel reflects cleanly enough
+that `FAR_CM` stays at its designed 260 cm. The contingency plan — lowering
+`FAR_CM` to about 200 cm to keep the arrow's travel inside the reliable-echo
+range — proved unnecessary and is recorded here only in case a different sensor
+mounting brings the weak-echo problem back.
 
 ## Next: push button field calibration
 

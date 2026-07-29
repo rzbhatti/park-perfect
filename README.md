@@ -114,7 +114,7 @@ archive/                   the 2023 single-LED predecessor, kept for reference
 | HC-SR04 ranging | ✅ verified |
 | Panel pixel layout | ✅ verified |
 | Display — dot, colours, idle blanking | ✅ verified |
-| Display — green arrow band | ⏳ fix committed, awaiting retest |
+| Display — green arrow band | ✅ verified against a car at full 260 cm range |
 | Push button field calibration | ❌ designed, not built |
 
 The headline item on the roadmap is teaching the push button to **set the
