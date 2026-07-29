@@ -11,7 +11,7 @@
 | Display — green arrow band | `park_perfect` | ✅ arrow climbs in green across 260–76 cm, confirmed against a car |
 | Filter — spurious-echo rejection | `park_perfect` | ✅ a brief hand-wave through the beam no longer repaints the panel; snaps need two agreeing readings |
 | Panel current draw | `park_perfect` | ✅ ≤ 0.6 A on a meter across the full sweep, against ~0.9 A calculated |
-| Push button field calibration | — | ❌ designed, not built |
+| Push button field calibration | `park_perfect` | 🔶 built 2026-07-29, compiles at 4016 B / 156 B RAM — awaiting bench verification |
 
 ### The green arrow band — fixed
 
@@ -38,70 +38,69 @@ that `FAR_CM` stays at its designed 260 cm. The contingency plan — lowering
 range — proved unnecessary and is recorded here only in case a different sensor
 mounting brings the weak-echo problem back.
 
-## Next: push button field calibration
+## Built, awaiting bench verification: push button field calibration
 
-**The goal.** SW1 sets the **critical distance** — the range below which the red
-dot blinks — in the field, with no computer attached. Park the car where it should
-stop being safe, press the button, and the device learns and remembers that
-distance across power cycles.
+**The goal.** SW1 sets the **stop distance** in the field, with no computer
+attached. Park the car at the perfect spot, press the button, and the device
+centres the stop band on that spot and remembers it across power cycles.
 
-**Proposed interaction:**
+The full behaviour is specified in
+[display-behaviour.md](display-behaviour.md#field-calibration). Design
+decisions as built:
 
-1. **Long press (≥ 2 s)** enters calibration mode. The dot turns **blue**, a
-   colour used nowhere else, so the mode is unmistakable. The arrow keeps tracking
-   live distance, so you can see the sensor reading the car.
-2. **Position the car** at the intended critical distance.
-3. **Short press** captures the current filtered distance, writes it to EEPROM,
-   flashes the dot blue three times, and returns to normal operation.
-4. **No press within 30 s** exits without changing anything.
+1. **Long press (2 s)** enters calibration mode. The **whole display turns
+   blue** — the one-colour-per-frame driver means the arrow is blue too, which
+   turns out to be a better mode indicator than a blue dot alone. The arrow
+   keeps tracking live distance.
+2. **Capture semantics: the perfect spot, not the too-close limit.** The
+   captured distance becomes the *centre* of the stop band (solid red at
+   +6 cm, blink at −5 cm — the same 11 cm band v1 shipped). Capturing the
+   band centre means a correctly parked car never sits on a threshold edge,
+   flickering or blinking. The default (30 cm) reproduces v1's constants
+   exactly, so an uncalibrated device is indistinguishable from v1.
+3. **Short press** captures, validates (real echo, 10–100 cm), writes EEPROM,
+   flashes blue ×3; rejection flashes red ×3 and keeps the old value.
+4. **No press within 30 s**, or another long press, exits unchanged.
+5. **The button is polled in 10 ms steps inside the wait loop** (30 ms
+   debounce, as planned) — the single big `delay()` is gone, so presses can't
+   vanish into the 300 ms blanked sleep.
 
-**Validate before accepting a capture.** Reject and signal failure — three red
-flashes, old value kept — if there is no echo, or if the reading falls outside a
-sane window, say 10 cm to 100 cm. A mis-capture storing 400 cm would leave the
-device permanently alarming with no way back except a reflash, so this check
-matters more than it looks.
-
-**Persistence.** The ATtiny85 has 512 bytes of EEPROM, far more than needed. Store
-the value with a magic byte and a checksum, so a blank EEPROM — all `0xFF` on a
-fresh chip — is recognised as "never calibrated" and falls back to the compiled
-default rather than reading 255 cm as a setting.
-
-The checksum is the *primary* defence, not belt-and-braces: an EEPROM write
-during a supply sag can corrupt the cell, boards of this class commonly ship
-with brown-out detection fused off, and with no ISP header the fuses cannot be
-changed through the bootloader. A corrupted record must therefore be *detected*
-and discarded, because it cannot be prevented.
-
-**Suspend idle blanking during calibration**, or the panel goes dark 10 s into the
-very procedure that needs it visible.
-
-**Debounce** in firmware, ~20 ms; there is no hardware debounce.
-
-**Poll the button in a chunked wait, or presses will be missed.** The v1 loop
-sleeps in a single `delay()` — up to 300 ms while the panel is blanked — and
-`pulseIn` blocks for up to 25 ms, so a normal 100–200 ms press can land
-entirely inside a sleep and vanish. Replace the one big delay with 10–20 ms
-steps that poll SW1; the same tick gives debounce and long-press timing a
-natural time base. A pin-change interrupt would also work (the ISR only sets a
-flag, and the 8 ms interrupts-off frame push merely delays it), but the
-chunked wait keeps the design ISR-free.
+**Persistence.** A 3-byte EEPROM record at address 0: magic `0x50`, the stop
+distance, and a checksum. The checksum is the *primary* defence, not
+belt-and-braces: an EEPROM write during a supply sag can corrupt the cell,
+boards of this class commonly ship with brown-out detection fused off, and
+with no ISP header the fuses cannot be changed through the bootloader — a
+corrupted record must be *detected* and discarded, because it cannot be
+prevented. A blank EEPROM (all `0xFF` on a fresh chip) fails the magic and
+reads as "never calibrated".
 
 **Mind the USB pin.** P3 is USB D−. Holding SW1 down blocks USB enumeration, so
 the button must not be pressed while uploading or during the first ~5 s after
 power-up. Worth a label inside the enclosure.
 
-### Open design question
+**Bench verification checklist** (run before marking this ✅):
 
-**What happens to the other thresholds when the critical distance moves?**
+1. Power-cycle with a blank EEPROM → behaves exactly like v1 (red at 36 cm,
+   blink at 25 cm).
+2. Hold SW1 2 s → whole display blue, arrow tracks a moving target.
+3. Wait 30 s in blue mode → back to normal, nothing changed.
+4. Target at ~50 cm, enter calibration, short press → 3 blue flashes; solid
+   red should now begin ~56 cm, blinking ~45 cm.
+5. Power-cycle → the calibrated band survives.
+6. Calibrate with no target in range, short press → 3 red flashes, old value
+   kept.
+7. Hold SW1 2 s inside blue mode → exits, nothing changed.
 
-Current thinking is to keep the stop band's width fixed relative to it —
-`solid red start = critical + 11 cm`, preserving today's 10-inch-to-14-inch band —
-and leave the orange and green thresholds as fixed constants, with a sanity check
-that they remain correctly ordered. The alternative, scaling every threshold
-proportionally, keeps the design's ratios but moves the green and orange
-transitions in ways the user did not ask for.
+### Resolved design question
 
-Not yet decided.
+**What happens to the other thresholds when the stop distance moves?** Decided
+and built: the stop band keeps its fixed 11 cm width centred on the captured
+spot, and the orange and green thresholds stay at their fixed defaults. The one
+exception is ordering safety: the orange onset auto-raises to
+`solid-red + 20 cm` if a large stop distance (up to the 100 cm validation
+limit) would otherwise crowd it. Scaling every threshold proportionally was
+rejected — it moves the green and orange transitions in ways the user did not
+ask for.
 
 ## Further out
 

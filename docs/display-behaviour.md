@@ -34,11 +34,14 @@ indication hardest to read exactly when it matters most.
 
 ### The stop band
 
-Solid red spans 14 in down to 10 in — a **10 cm window to stop inside**. This
-started at 3 cm wide and was useless in practice; there was no room to stop in it
-and sensor jitter flipped the display in and out of the alarm. 10 cm is
-comfortably wider than the sensor's noise. Leaving the blink requires 25 + 3 cm,
-which keeps the whole blink band inside the red zone.
+Solid red spans an **11 cm window to stop inside**, centred on the calibrated
+stop distance (see *Field calibration* below). The distances in the table above
+are the **defaults** — a stop distance of 30 cm, giving solid red at 36 cm and
+blinking at 25 cm. The band started at 3 cm wide and was useless in practice;
+there was no room to stop in it and sensor jitter flipped the display in and
+out of the alarm. 11 cm is comfortably wider than the sensor's noise. Leaving
+the blink requires a further 3 cm of hysteresis, which keeps the whole blink
+band inside the red zone.
 
 ## Tip position
 
@@ -201,6 +204,43 @@ the picture actually changes, which at steady state it does not.
 
 The remaining floor is physical: an independent ping cannot beat the round-trip
 flight time plus reverberation decay, which caps this sensor around 30–40 Hz.
+
+## Field calibration
+
+SW1 sets the stop distance in the field, with no computer attached:
+
+1. **Hold SW1 for 2 s.** The whole display turns **blue** — a colour used
+   nowhere else, so the mode is unmistakable. The arrow keeps tracking live
+   distance, so you can see the sensor reading the car. (The display driver
+   draws one colour per frame, which is why everything is blue, not just the
+   dot.)
+2. **Park the car at the perfect spot** — where it should sit day-to-day.
+3. **Short-press.** The current filtered distance becomes the centre of the
+   stop band: solid red begins 6 cm farther out, blinking 5 cm closer in. The
+   value is saved to EEPROM and survives power cycles. The dot flashes **blue
+   three times** to confirm.
+4. A capture with no echo, or outside **10–100 cm**, is rejected: the dot
+   flashes **red three times** and the old value is kept. (A mis-capture that
+   stored 400 cm would leave the device alarming forever.)
+5. **30 s without a press**, or another 2 s hold, exits without changing
+   anything.
+
+A perfectly parked car therefore sits mid-band — steady red, no flicker, no
+blinking. The orange and green thresholds stay at their fixed defaults; the
+orange onset auto-raises (to solid-red + 20 cm) only if a large stop distance
+would otherwise crowd it.
+
+The stored record carries a magic byte and checksum: a blank EEPROM reads as
+"never calibrated" and the compiled default (30 cm) applies, and a record
+corrupted by a brown-out during write is detected and discarded rather than
+obeyed.
+
+**Do not hold SW1 during upload or the first ~5 s after power-up** — the button
+shares the USB D− line, and holding it low blocks the bootloader (see
+[hardware.md](hardware.md)).
+
+Idle blanking is suspended while in calibration mode, and any button press
+wakes a blanked panel.
 
 ## No echo, and idle blanking
 

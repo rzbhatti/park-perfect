@@ -11,7 +11,9 @@
  *   HC-SR04 TRIG -> P1 (PB1)   — also the module's on-board LED
  *   HC-SR04 ECHO -> P2 (PB2)
  *   Panel +5V    -> its own 5 V supply, grounds tied to the ATtiny85
- *   P3 (SW1) is not used in v1; P4 stays reserved for USB D+
+ *   SW1          -> P3 (PB3) to GND — field calibration. P3 is USB D-, so
+ *                   never hold SW1 during upload or the first ~5 s of power.
+ *   P4 stays reserved for USB D+
  *
  * Behaviour summary:
  *   > 260 cm         green dot, no arrow
@@ -22,16 +24,27 @@
  *   Backing out reverses the tip and flips the arrow to point downward.
  *   No change for 10 s blanks the panel; any movement wakes it.
  *
+ * Field calibration (v2):
+ *   Hold SW1 for 2 s: the whole display turns blue (calibration mode), the
+ *   arrow keeps tracking. Park the car at the PERFECT spot and short-press:
+ *   that distance becomes the centre of the stop band — solid red starts
+ *   6 cm beyond it, blinking 5 cm inside it — and is saved to EEPROM.
+ *   3 blue flashes = saved; 3 red flashes = rejected (no echo or outside
+ *   10–100 cm), old value kept. 30 s without a press, or another 2 s hold,
+ *   exits unchanged.
+ *
  * Board:  ATtiny85 "Digispark" style module (USB, micronucleus bootloader)
  * Core:   ATTinyCore -> "ATtiny85 (Micronucleus / DigiSpark)"
  */
 
+#include <avr/eeprom.h>
 #include "ws2812_stream.h"
 
 // ----------------------------------------------------------------- pins -----
-const uint8_t PIXEL_PIN = 0;    // PB0 -> WS2812B DIN
-const uint8_t TRIG_PIN  = 1;    // PB1 -> HC-SR04 TRIG
-const uint8_t ECHO_PIN  = 2;    // PB2 -> HC-SR04 ECHO
+const uint8_t PIXEL_PIN  = 0;   // PB0 -> WS2812B DIN
+const uint8_t TRIG_PIN   = 1;   // PB1 -> HC-SR04 TRIG
+const uint8_t ECHO_PIN   = 2;   // PB2 -> HC-SR04 ECHO
+const uint8_t BUTTON_PIN = 3;   // PB3 -> SW1 to GND (USB D-, idles HIGH)
 
 // ------------------------------------------------------- panel geometry -----
 const uint16_t PIXEL_COUNT      = 256;
@@ -40,16 +53,58 @@ const uint8_t  ARROW_TOP_ROW    = 24;                // rows 1..24 = arrow zone
 const uint8_t  DOT_FIRST_Y      = 24;                // row 25, 0-indexed
 
 // -------------------------------------------------- distance thresholds -----
-const int FAR_CM    = 260;   // ~8.5 ft: arrow appears at or below this
-const int YELLOW_CM = 76;    // ~2.5 ft: dot turns orange, tip at row 16
-const int RED_CM    = 36;    // 14 in:   dot turns solid red, tip at row 24
-const int HYST_CM   = 4;     // hysteresis either side of a colour boundary
+const int FAR_CM         = 260;  // ~8.5 ft: arrow appears at or below this
+const int YELLOW_BASE_CM = 76;   // ~2.5 ft: orange onset, unless raised (below)
+const int HYST_CM        = 4;    // hysteresis either side of a colour boundary
+const int BLINK_HYST     = 3;
 
-// Steady red from 14 in down to 10 in is the "stop here" band; below 10 in the
-// dot blinks to say back out. A 10 cm steady band, rather than the 3 cm this
-// started with, so there is a comfortable target to stop in.
-const int BLINK_CM   = 25;   // 10 in
-const int BLINK_HYST = 3;
+// The stop band is centred on ONE calibrated value: stopCm, the spot where a
+// perfectly parked car sits. Solid red starts 6 cm beyond it, blinking 5 cm
+// inside it — an 11 cm band, wide enough to stop in comfortably and much wider
+// than the sensor's jitter. The default reproduces v1's fixed constants
+// exactly (stop 30 -> red 36, blink 25), so an uncalibrated device behaves
+// identically to v1. stopCm is set in the field with SW1 and kept in EEPROM.
+const int STOP_DEFAULT_CM = 30;
+const int STOP_MIN_CM     = 10;   // capture sanity window — a mis-capture that
+const int STOP_MAX_CM     = 100;  // stored 400 cm would alarm forever
+
+int stopCm   = STOP_DEFAULT_CM;
+int redCm    = 36;   // derived: stopCm + 6 — solid red / arrow-full-up anchor
+int blinkCm  = 25;   // derived: stopCm - 5 — closer than this, the dot blinks
+int yellowCm = 76;   // derived: orange onset, raised only if a large stopCm
+                     // would otherwise crowd the red threshold
+
+static void applyThresholds() {
+  redCm    = stopCm + 6;
+  blinkCm  = stopCm - 5;
+  yellowCm = (redCm + 20 > YELLOW_BASE_CM) ? redCm + 20 : YELLOW_BASE_CM;
+}
+
+// ---------------------------------------------------------- persistence -----
+// 3-byte record at EEPROM address 0: { magic, stopCm, check }. The checksum is
+// the PRIMARY defence, not belt-and-braces: an EEPROM write during a supply
+// sag can corrupt the cell, brown-out detection is likely fused off, and with
+// no ISP header the fuses cannot be changed — corruption must be detected
+// because it cannot be prevented. A blank EEPROM (all 0xFF on a fresh chip)
+// fails the magic and falls back to the compiled default.
+const uint8_t EE_MAGIC = 0x50;   // 'P'
+
+static void loadStopCm() {
+  uint8_t rec[3];
+  eeprom_read_block(rec, (const void *)0, 3);
+  if (rec[0] == EE_MAGIC &&
+      rec[2] == (uint8_t)(EE_MAGIC ^ rec[1] ^ 0xFF) &&
+      rec[1] >= STOP_MIN_CM && rec[1] <= STOP_MAX_CM) {
+    stopCm = rec[1];
+  }
+  applyThresholds();
+}
+
+static void saveStopCm() {
+  uint8_t rec[3] = { EE_MAGIC, (uint8_t)stopCm,
+                     (uint8_t)(EE_MAGIC ^ (uint8_t)stopCm ^ 0xFF) };
+  eeprom_update_block(rec, (void *)0, 3);
+}
 
 // A jump bigger than this is a different target, not noise — snap to it rather
 // than sliding, so the display does not sweep through green and orange on its
@@ -100,6 +155,7 @@ const uint8_t BRIGHTNESS = 64;
 const uint8_t COLOUR_GREEN[3]  = { SC(255), SC(0),   SC(0) };
 const uint8_t COLOUR_ORANGE[3] = { SC(150), SC(255), SC(0) };
 const uint8_t COLOUR_RED[3]    = { SC(0),   SC(255), SC(0) };
+const uint8_t COLOUR_BLUE[3]   = { SC(0),   SC(0),   SC(255) };  // calibration only
 
 enum Zone : uint8_t { ZONE_GREEN, ZONE_ORANGE, ZONE_RED };
 
@@ -149,6 +205,63 @@ int           dirAnchor  = NO_ECHO_CM;
 int           idleRef    = NO_ECHO_CM;
 unsigned long lastMoveMs = 0;
 bool          blanked    = false;
+
+// ------------------------------------------------- button and calibration ---
+// SW1 idles HIGH (the module's own 1.5 k USB pull-up on D-) and reads LOW when
+// pressed. Events come out of a debounced poll that runs every 10 ms inside
+// waitPoll(), so a press can never vanish into a sleep — the old delay() was
+// 300 ms while blanked, longer than a typical press.
+const unsigned long HOLD_MS          = 2000;   // long press: enter/exit calibration
+const unsigned long CALIB_TIMEOUT_MS = 30000;  // no press in calibration -> exit
+
+const uint8_t EV_NONE  = 0;
+const uint8_t EV_SHORT = 1;   // released after 30 ms..2 s
+const uint8_t EV_LONG  = 2;   // fires once at the 2 s mark, while still held
+
+bool          btnStable    = false;  // debounced state, true = pressed
+uint8_t       btnRun       = 0;      // consecutive samples disagreeing with it
+unsigned long btnDownMs    = 0;
+bool          btnLongFired = false;
+uint8_t       btnEvent     = EV_NONE;
+
+bool          calibMode    = false;
+unsigned long calibEnterMs = 0;
+
+// One 10 ms poll step. A state change is accepted after 3 consecutive
+// disagreeing samples (30 ms debounce; there is no hardware debounce).
+static void pollButton() {
+  const bool raw = (digitalRead(BUTTON_PIN) == LOW);
+  if (raw != btnStable) {
+    if (++btnRun >= 3) {
+      btnRun    = 0;
+      btnStable = raw;
+      if (btnStable) {                  // press begins
+        btnDownMs    = millis();
+        btnLongFired = false;
+        lastMoveMs   = millis();        // any press wakes the panel
+        blanked      = false;
+      } else if (!btnLongFired) {       // released before the long threshold
+        btnEvent = EV_SHORT;
+      }
+    }
+  } else {
+    btnRun = 0;
+  }
+  if (btnStable && !btnLongFired && (millis() - btnDownMs) >= HOLD_MS) {
+    btnLongFired = true;                // once per hold — release emits nothing
+    btnEvent     = EV_LONG;
+  }
+}
+
+// Drop-in replacement for delay() in the main loop, polling SW1 as it waits.
+static void waitPoll(unsigned long ms) {
+  while (ms) {
+    const unsigned long step = (ms < 10) ? ms : 10;
+    delay(step);
+    pollButton();
+    ms -= step;
+  }
+}
 
 // ------------------------------------------------------------ geometry ------
 // x: 0 = left..7 = right, y: 0 = bottom..31 = top. Serpentine rows of 8,
@@ -291,14 +404,14 @@ static void updateZone() {
     const Zone before = zone;
     switch (zone) {
       case ZONE_GREEN:
-        if (filtered <= YELLOW_CM) zone = ZONE_ORANGE;
+        if (filtered <= yellowCm) zone = ZONE_ORANGE;
         break;
       case ZONE_ORANGE:
-        if (filtered <= RED_CM) zone = ZONE_RED;
-        else if (filtered > YELLOW_CM + HYST_CM) zone = ZONE_GREEN;
+        if (filtered <= redCm) zone = ZONE_RED;
+        else if (filtered > yellowCm + HYST_CM) zone = ZONE_GREEN;
         break;
       case ZONE_RED:
-        if (filtered > RED_CM + HYST_CM) zone = ZONE_ORANGE;
+        if (filtered > redCm + HYST_CM) zone = ZONE_ORANGE;
         break;
     }
     if (zone == before) break;
@@ -309,9 +422,9 @@ static void updateZone() {
 // hysteresis, narrower than the zone's, so it stays inside the red band.
 static void updateTooClose() {
   if (!tooClose) {
-    if (filtered <= BLINK_CM) tooClose = true;
+    if (filtered <= blinkCm) tooClose = true;
   } else {
-    if (filtered > BLINK_CM + BLINK_HYST) tooClose = false;
+    if (filtered > blinkCm + BLINK_HYST) tooClose = false;
   }
 }
 
@@ -332,7 +445,9 @@ static void updateIdle() {
     idleRef    = filtered;
     lastMoveMs = millis();
     blanked    = false;
-  } else if (!blanked && (millis() - lastMoveMs) > IDLE_BLANK_MS) {
+  } else if (!calibMode && !blanked && (millis() - lastMoveMs) > IDLE_BLANK_MS) {
+    // Blanking is suspended in calibration mode — the panel must stay visible
+    // during the very procedure that needs it.
     blanked = true;
   }
 }
@@ -343,11 +458,11 @@ static void updateIdle() {
 // here" arrive together.
 static uint8_t tipForDistance(int d) {
   if (d > FAR_CM) return 0;
-  if (d <= RED_CM) return 24;
-  if (d >= YELLOW_CM) {
-    return (uint8_t)(1 + ((long)(FAR_CM - d) * 15) / (FAR_CM - YELLOW_CM));
+  if (d <= redCm) return 24;
+  if (d >= yellowCm) {
+    return (uint8_t)(1 + ((long)(FAR_CM - d) * 15) / (FAR_CM - yellowCm));
   }
-  return (uint8_t)(16 + ((long)(YELLOW_CM - d) * 8) / (YELLOW_CM - RED_CM));
+  return (uint8_t)(16 + ((long)(yellowCm - d) * 8) / (yellowCm - redCm));
 }
 
 static const uint8_t *colourForZone() {
@@ -374,13 +489,48 @@ static void pushFrame(const uint8_t *colour) {
   shownColour = colour;
 }
 
+// ---------------------------------------------------- calibration actions ---
+// Feedback: flash just the dot n times. Blocking is fine here — nothing else
+// needs servicing during a sub-second confirmation flash.
+static void flashDot(const uint8_t *colour, uint8_t n) {
+  for (uint8_t k = 0; k < n; k++) {
+    for (uint8_t i = 0; i < FRAME_BYTES; i++) frame[i] = 0;
+    drawDot();
+    pushFrame(colour);
+    delay(150);
+    for (uint8_t i = 0; i < FRAME_BYTES; i++) frame[i] = 0;
+    pushFrame(colour);
+    delay(150);
+  }
+}
+
+static void tryCapture() {
+  if (haveFilter && filtered >= STOP_MIN_CM && filtered <= STOP_MAX_CM) {
+    stopCm = filtered;
+    applyThresholds();
+    saveStopCm();
+    flashDot(COLOUR_BLUE, 3);          // saved
+    calibMode = false;
+  } else {
+    // No echo, or outside the sane window: keep the old value. A mis-capture
+    // that stored 400 cm would leave the device alarming forever, with no way
+    // back but a reflash — this check matters more than it looks.
+    flashDot(COLOUR_RED, 3);           // rejected
+    calibEnterMs = millis();           // restart the 30 s window, stay in mode
+  }
+}
+
 // ----------------------------------------------------------------- setup ----
 void setup() {
   pinMode(PIXEL_PIN, OUTPUT);
   pinMode(TRIG_PIN, OUTPUT);
   pinMode(ECHO_PIN, INPUT);
+  pinMode(BUTTON_PIN, INPUT_PULLUP);   // belt-and-braces: the external 1.5 k
+                                       // USB pull-up on D- dominates anyway
   digitalWrite(PIXEL_PIN, LOW);
   digitalWrite(TRIG_PIN, LOW);
+
+  loadStopCm();   // calibrated stop distance, or the compiled default
 
   // Blank the panel explicitly: it powers up in an undefined state.
   for (uint8_t i = 0; i < FRAME_BYTES; i++) frame[i] = 0;
@@ -390,6 +540,23 @@ void setup() {
 }
 
 void loop() {
+  const uint8_t ev = btnEvent;
+  btnEvent = EV_NONE;
+  if (!calibMode) {
+    if (ev == EV_LONG) {               // enter calibration
+      calibMode    = true;
+      calibEnterMs = millis();
+    }
+  } else {
+    if (ev == EV_LONG) {               // deliberate escape, nothing changed
+      calibMode = false;
+    } else if (ev == EV_SHORT) {
+      tryCapture();
+    } else if (millis() - calibEnterMs > CALIB_TIMEOUT_MS) {
+      calibMode = false;               // walked away, nothing changed
+    }
+  }
+
   updateFilter(nextSample());
   updateZone();
   updateTooClose();
@@ -399,7 +566,14 @@ void loop() {
   for (uint8_t i = 0; i < FRAME_BYTES; i++) frame[i] = 0;
 
   const uint8_t *colour = COLOUR_GREEN;
-  if (!blanked) {
+  if (calibMode) {
+    // Whole display blue — the streaming driver draws one colour per frame,
+    // and blue appears nowhere else, so the mode is unmistakable. The arrow
+    // keeps tracking live distance so you can see the sensor reading the car.
+    drawDot();
+    drawArrow(tipForDistance(filtered), pointUp);
+    colour = COLOUR_BLUE;
+  } else if (!blanked) {
     // Only the dot blinks; the arrow stays lit so the direction cue survives.
     const bool dotVisible =
         !tooClose || (((millis() / BLINK_HALF_MS) & 1) == 0);
@@ -410,5 +584,5 @@ void loop() {
 
   if (frameChanged(colour)) pushFrame(colour);
 
-  delay(blanked ? IDLE_PING_MS : pingGapFor(filtered));
+  waitPoll(blanked ? IDLE_PING_MS : pingGapFor(filtered));
 }
