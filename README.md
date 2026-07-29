@@ -1,0 +1,151 @@
+# Park Perfect
+
+**An open-source garage parking aid that shows you exactly where to stop.**
+
+A distance sensor watches your garage. An LED matrix shows an arrow climbing as
+you pull in, and a coloured dot that turns green, then orange, then red — and
+blinks when you have gone too far. It runs on an **ATtiny85**, costs about the
+price of a takeaway, and needs no phone, app, or network.
+
+![Circuit diagram](docs/images/circuit.png)
+
+## What it looks like
+
+The panel is an 8×32 WS2812B matrix mounted **portrait** — 8 pixels wide, 32
+tall. The top 8×8 holds the dot; the arrow climbs the 24 rows below it.
+
+```
+        8 wide
+     ┌──────────┐
+  32 │  ██████  │   ┐
+     │ ████████ │   │
+     │ ████████ │   │  the DOT, rows 25-32
+     │ ████████ │   │  green -> orange -> red -> blinking red
+     │ ████████ │   │
+  25 │  ██████  │   ┘
+  24 │          │   ┐
+     │   ████   │   │  the ARROW, rows 1-24
+     │  ██████  │   │  climbs as you approach,
+     │ ████████ │   │  flips to point down when you back out
+     │   ████   │   │
+   1 │   ████   │   ┘
+     └──────────┘
+```
+
+## Behaviour
+
+| Distance | Dot | Arrow |
+| --- | --- | --- |
+| beyond 8.5 ft (260 cm) | green | none |
+| 8.5 ft → 2.5 ft | green | tip climbing rows 1 → 16 |
+| 2.5 ft → 14 in | **orange** | tip climbing rows 16 → 24 |
+| 14 in → 10 in | **red**, steady — *stop here* | tip held at row 24 |
+| under 10 in | **red, blinking** — *back out* | tip held at row 24 |
+
+Back out and the arrow **flips to point downward** and walks back down, running
+the colours in reverse. Stand still for 10 seconds and the panel goes dark; move
+again and it wakes instantly.
+
+Full detail, including the pixel geometry and the filtering that keeps the
+display steady: **[docs/display-behaviour.md](docs/display-behaviour.md)**.
+
+## Requirements
+
+You need an ATtiny85 "Digispark" USB board, an HC-SR04 ultrasonic sensor, a
+WS2812B 8×32 matrix, a 5 V supply rated **2 A or better** for the panel, and a
+handful of passives.
+
+On the software side: the Arduino IDE plus **ATTinyCore**. That is all —
+**no libraries to install by hand**. The one library used ships with the core.
+
+Exact versions and the full bill of materials:
+**[docs/requirements.md](docs/requirements.md)**.
+
+## Wiring
+
+| ATtiny85 pin | Connects to |
+| --- | --- |
+| **P0** | WS2812B `DIN`, through a 330 Ω resistor |
+| **P1** | HC-SR04 `TRIG` |
+| **P2** | HC-SR04 `ECHO` |
+| **P3** | push button to GND *(planned, see roadmap)* |
+| **P4** | nothing — reserved, it is USB D+ |
+| **P5** | power-on-reset RC (10 kΩ / 100 nF) |
+
+The panel gets its **own 5 V supply**, never the ATtiny or USB — 256 driver
+chips draw about 0.26 A before lighting a single pixel. Tie the grounds together.
+
+Why the pins are assigned this way — including why the button works on P3 even
+though it is a USB data line, and why swapping TRIG and ECHO would break things:
+**[docs/hardware.md](docs/hardware.md)**.
+
+## Quick start
+
+```bash
+git clone https://github.com/rzbhatti/park-perfect.git
+```
+
+1. Install **ATTinyCore** (Boards Manager URL in
+   [docs/requirements.md](docs/requirements.md)).
+2. Select board **ATtiny85 (Micronucleus / DigiSpark)** and leave the board
+   options at their defaults.
+3. Open `firmware/park_perfect/park_perfect.ino`, press **Upload**, and plug the
+   board in *when the IDE asks you to* — not before.
+
+That last point is the one that catches everybody. Step-by-step, plus the
+bring-up sequence for testing each subsystem on its own:
+**[docs/build-and-flash.md](docs/build-and-flash.md)**.
+
+## Repository layout
+
+```
+firmware/park_perfect/     the firmware you actually run
+firmware/bringup/          one sketch per subsystem, for bring-up and debugging
+hardware/                  schemdraw script that generates the schematic
+docs/                      hardware, behaviour, firmware internals, roadmap
+archive/                   the 2023 single-LED predecessor, kept for reference
+```
+
+## Status
+
+| Subsystem | State |
+| --- | --- |
+| Board, bootloader, toolchain | ✅ verified |
+| HC-SR04 ranging | ✅ verified |
+| Panel pixel layout | ✅ verified |
+| Display — dot, colours, idle blanking | ✅ verified |
+| Display — green arrow band | ⏳ fix committed, awaiting retest |
+| Push button field calibration | ❌ designed, not built |
+
+The headline item on the roadmap is teaching the push button to **set the
+critical distance in the field** — park where you want to stop, hold the button,
+done, no computer involved. Design is written up in
+**[docs/roadmap.md](docs/roadmap.md)**.
+
+## Notable engineering bits
+
+If you are here to read code rather than build one, these are the interesting
+parts, all covered in [docs/firmware.md](docs/firmware.md):
+
+- **256 pixels will not fit in 512 bytes of RAM.** Every stock NeoPixel library
+  wants 3 bytes per pixel — 768 bytes for this panel. Park Perfect keeps a
+  **1-bit-per-pixel bitmap (32 bytes)** plus one colour, and synthesises the
+  byte stream as it goes out the pin.
+- **The bit-banger is cycle-counted assembly**, 20 clocks per bit at 16.5 MHz,
+  and its output was checked against the disassembly.
+- **The sensor is pinged at a range-dependent rate.** The datasheet's blanket
+  60 ms gap is sized for 4 m; close in, the echo is back in under 2 ms. Scaling
+  the gap takes the display from ~4 Hz to ~30 Hz right where precision matters.
+
+Total cost: 3054 bytes of flash (46%) and 129 bytes of RAM (25%).
+
+## Contributing
+
+Issues and pull requests are welcome. The firmware is deliberately plain Arduino
+C++ with no dependencies beyond the core, so it should be easy to pick up. If you
+touch `ws2812_stream.h`, please read the warning at the top of it first — the
+instruction timing in that loop is load-bearing.
+
+## Licence
+
+[Apache License 2.0](LICENSE).

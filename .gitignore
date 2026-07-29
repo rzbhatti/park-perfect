@@ -53,3 +53,11 @@ dkms.conf
 
 # debug information files
 *.dwo
+
+# Arduino / arduino-cli build output
+build/
+*.eep
+*.with_bootloader.*
+
+# macOS
+.DS_Store

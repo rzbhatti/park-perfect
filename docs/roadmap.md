@@ -1,0 +1,95 @@
+# Status and roadmap
+
+## What is verified on hardware
+
+| Subsystem | Sketch | State |
+| --- | --- | --- |
+| Board, bootloader, toolchain | `bringup/blink_test` | ✅ LED1 blinks; confirmed the on-board LED is on **P1**, P0 carries no load |
+| HC-SR04 ranging | `bringup/hcsr04_test` | ✅ blink rate tracks distance on P1/P2 |
+| Panel pixel layout | `bringup/ws2812_layout_test` | ✅ 8 wide × 32 tall, pixel 0 bottom-left, serpentine upward |
+| Display — dot, colours, idle blanking | `park_perfect` | ✅ solid dot renders, colours correct, blanking works |
+| Display — green arrow band | `park_perfect` | ⏳ fix committed, **awaiting retest** |
+| Push button field calibration | — | ❌ designed, not built |
+
+### The green arrow band
+
+The band from 260 cm to 76 cm, where the arrow climbs in green, did not appear in
+the first build. Two causes, both since fixed:
+
+- The `NO_ECHO` sentinel was fed into the median filter, so **one dropped ping out
+  of three outvoted two good readings**. Dropouts are frequent at range, so the
+  whole band reported "nothing there".
+- When a valid reading did arrive, the smoothing filter **slid** from the sentinel
+  down to the truth, sweeping through the band in a fraction of a second.
+
+The fix is in `park_perfect.ino` and compiles, but has not been confirmed on
+hardware yet.
+
+Part of the original symptom may also be physical rather than a code fault: an
+HC-SR04 gets weak, intermittent echoes off a person at 2.5 m, where a car's broad
+flat panel reflects cleanly. If green still proves unreliable against an actual
+car, the fallback is to lower `FAR_CM` to about 200 cm so the arrow's travel sits
+within the range that reliably returns echoes.
+
+## Next: push button field calibration
+
+**The goal.** SW1 sets the **critical distance** — the range below which the red
+dot blinks — in the field, with no computer attached. Park the car where it should
+stop being safe, press the button, and the device learns and remembers that
+distance across power cycles.
+
+**Proposed interaction:**
+
+1. **Long press (≥ 2 s)** enters calibration mode. The dot turns **blue**, a
+   colour used nowhere else, so the mode is unmistakable. The arrow keeps tracking
+   live distance, so you can see the sensor reading the car.
+2. **Position the car** at the intended critical distance.
+3. **Short press** captures the current filtered distance, writes it to EEPROM,
+   flashes the dot blue three times, and returns to normal operation.
+4. **No press within 30 s** exits without changing anything.
+
+**Validate before accepting a capture.** Reject and signal failure — three red
+flashes, old value kept — if there is no echo, or if the reading falls outside a
+sane window, say 10 cm to 100 cm. A mis-capture storing 400 cm would leave the
+device permanently alarming with no way back except a reflash, so this check
+matters more than it looks.
+
+**Persistence.** The ATtiny85 has 512 bytes of EEPROM, far more than needed. Store
+the value with a magic byte and a checksum, so a blank EEPROM — all `0xFF` on a
+fresh chip — is recognised as "never calibrated" and falls back to the compiled
+default rather than reading 255 cm as a setting.
+
+**Suspend idle blanking during calibration**, or the panel goes dark 10 s into the
+very procedure that needs it visible.
+
+**Debounce** in firmware, ~20 ms; there is no hardware debounce.
+
+**Mind the USB pin.** P3 is USB D−. Holding SW1 down blocks USB enumeration, so
+the button must not be pressed while uploading or during the first ~5 s after
+power-up. Worth a label inside the enclosure.
+
+### Open design question
+
+**What happens to the other thresholds when the critical distance moves?**
+
+Current thinking is to keep the stop band's width fixed relative to it —
+`solid red start = critical + 11 cm`, preserving today's 10-inch-to-14-inch band —
+and leave the orange and green thresholds as fixed constants, with a sanity check
+that they remain correctly ordered. The alternative, scaling every threshold
+proportionally, keeps the design's ratios but moves the green and orange
+transitions in ways the user did not ask for.
+
+Not yet decided.
+
+## Further out
+
+- **Enclosure and mounting.** Nothing designed yet. The sensor needs a clear line
+  of sight to the car; the panel wants to be at eye level from the driver's seat.
+- **Brightness control.** The global cap is a compile-time constant. A garage that
+  is bright by day and dark at night would benefit from either a second button
+  function or an ambient light sensor — though there are no spare pins on the
+  ATtiny85, so this likely waits for a larger microcontroller.
+- **A larger microcontroller.** An ESP32 would remove the RAM constraint entirely,
+  allow multi-colour frames, and free up pins. It is listed in the original design
+  notes as an alternative and remains the obvious upgrade path if the feature set
+  grows.
