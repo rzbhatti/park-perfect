@@ -11,7 +11,7 @@
 | Display — green arrow band | `park_perfect` | ✅ arrow climbs in green across 260–76 cm, confirmed against a car |
 | Filter — spurious-echo rejection | `park_perfect` | ✅ a brief hand-wave through the beam no longer repaints the panel; snaps need two agreeing readings |
 | Panel current draw | `park_perfect` | ✅ ≤ 0.6 A on a meter across the full sweep, against ~0.9 A calculated |
-| Push button field calibration | `park_perfect` | 🔶 built 2026-07-29, compiles at 4016 B / 156 B RAM — awaiting bench verification |
+| Push button field calibration | `park_perfect` | ✅ verified on hardware 2026-07-29 — blue bottom-disk mode, capture, EEPROM persistence |
 
 ### The green arrow band — fixed
 
@@ -38,7 +38,7 @@ that `FAR_CM` stays at its designed 260 cm. The contingency plan — lowering
 range — proved unnecessary and is recorded here only in case a different sensor
 mounting brings the weak-echo problem back.
 
-## Built, awaiting bench verification: push button field calibration
+## Verified on hardware: push button field calibration
 
 **The goal.** SW1 sets the **stop distance** in the field, with no computer
 attached. Park the car at the perfect spot, press the button, and the device
@@ -81,7 +81,7 @@ reads as "never calibrated".
 the button must not be pressed while uploading or during the first ~5 s after
 power-up. Worth a label inside the enclosure.
 
-**Bench verification checklist** (run before marking this ✅):
+**Bench verification checklist** (acceptance test — passed 2026-07-29):
 
 1. Power-cycle with a blank EEPROM → behaves exactly like v1 (red at 36 cm,
    blink at 25 cm).
