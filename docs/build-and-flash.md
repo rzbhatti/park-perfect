@@ -66,6 +66,19 @@ On a **factory-fresh board the flash is empty**, so the bootloader stays residen
 indefinitely and uploads are easy. Once you have flashed anything, the 5 second
 window applies from then on. That change catches people on their second upload.
 
+### If the upload *succeeds* but the device plays dead
+
+**Micronucleus does not read back and verify what it writes.** A write that
+glitches partway through still ends with a normal-looking success message, but
+leaves a corrupted sketch — the board powers up, the bootloader runs, and then
+nothing happens. On this device that looks like a completely dark panel, which
+is easy to misread as a hardware fault or a firmware bug.
+
+So before debugging anything else after an upload, **re-flash once**. It costs
+30 seconds and rules out a corrupted write. (This has happened in practice: a
+routine firmware update came up completely dark, survived a full round of
+hardware checks, and was cured by simply flashing the same binary again.)
+
 ## Bring-up sequence
 
 If you are building one from scratch, flash these in order rather than going
