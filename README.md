@@ -46,6 +46,11 @@ Back out and the arrow **flips to point downward** and walks back down, running
 the colours in reverse. Stand still for 10 seconds and the panel goes dark; move
 again and it wakes instantly.
 
+The distances above are the defaults. **The stop band is set in the field with
+the push button**: hold it for 2 seconds (a blue disk fills the bottom of the
+panel), park at the perfect spot, press again — the device centres the stop
+band on that spot and remembers it across power cycles. No computer involved.
+
 Full detail, including the pixel geometry and the filtering that keeps the
 display steady: **[docs/display-behaviour.md](docs/display-behaviour.md)**.
 
@@ -69,7 +74,7 @@ Exact versions and the full bill of materials:
 | **P0** | WS2812B `DIN`, through a 330 Ω resistor |
 | **P1** | HC-SR04 `TRIG` |
 | **P2** | HC-SR04 `ECHO` |
-| **P3** | push button to GND *(planned, see roadmap)* |
+| **P3** | SW1, push button to GND — field calibration |
 | **P4** | nothing — reserved, it is USB D+ |
 | **P5** | power-on-reset RC (10 kΩ / 100 nF) |
 
@@ -118,12 +123,12 @@ archive/                   the 2023 single-LED predecessor, kept for reference
 | Display — dot, colours, idle blanking | ✅ verified |
 | Display — green arrow band | ✅ verified against a car at full 260 cm range |
 | Panel current draw | ✅ measured, ≤ 0.6 A worst frame |
-| Push button field calibration | ❌ designed, not built |
+| Filter — spurious-echo rejection | ✅ verified |
+| Push button field calibration | ✅ verified — blue calibration mode, EEPROM persistence |
 
-The headline item on the roadmap is teaching the push button to **set the
-critical distance in the field** — park where you want to stop, hold the button,
-done, no computer involved. Design is written up in
-**[docs/roadmap.md](docs/roadmap.md)**.
+Every planned v1 and v2 feature is built and verified on hardware. What
+remains is quality-of-life — enclosure, mounting, a possible watchdog — written
+up in **[docs/roadmap.md](docs/roadmap.md)**.
 
 ## Notable engineering bits
 
@@ -140,7 +145,7 @@ parts, all covered in [docs/firmware.md](docs/firmware.md):
   60 ms gap is sized for 4 m; close in, the echo is back in under 2 ms. Scaling
   the gap takes the display from ~4 Hz to ~30 Hz right where precision matters.
 
-Total cost: 3054 bytes of flash (46%) and 129 bytes of RAM (25%).
+Total cost: 3988 bytes of flash (60%) and 156 bytes of RAM (30%).
 
 ## Contributing
 
