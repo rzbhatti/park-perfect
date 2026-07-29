@@ -134,7 +134,9 @@ Before the global brightness scale: green `(0,255,0)`, orange `(255,150,0)`, red
 the firmware look permuted.
 
 Global brightness is capped at **64/255**. That is a current limit as much as an
-aesthetic choice — see the power budget in [hardware.md](hardware.md).
+aesthetic choice: at that cap the whole display measures **no more than 600 mA**,
+including the panel's idle draw. See the power budget in
+[hardware.md](hardware.md).
 
 ## Measurement and filtering
 

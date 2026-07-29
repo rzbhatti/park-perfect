@@ -56,7 +56,7 @@ Full walkthrough including the board options to leave alone:
 | HC-SR04 ultrasonic sensor | The common 4-pin module. Runs on 5 V. |
 | WS2812B 8×32 matrix | 256 pixels. Mounted **portrait**: 8 wide, 32 tall. |
 | Momentary push button | For field calibration — planned, not yet used by the firmware. |
-| 5 V power supply, **≥ 2 A** | For the panel. See the warning below. |
+| 5 V power supply, **≥ 2 A** | For the panel. Measured draw peaks at 0.6 A, so 1 A works; 2 A is headroom. See the warning below. |
 
 ### Passives
 
@@ -77,14 +77,18 @@ Digispark board — it is the on-board LED's series resistor.
 
 - All 256 driver chips draw roughly **0.26 A even with every pixel dark**. That
   alone is most of a USB port's budget.
-- Worst case in normal use — orange, arrow fully extended — is about **0.9 A**.
+- Worst case in normal use — orange, arrow fully extended — **measures ≤ 0.6 A**.
+  Calculated from the datasheet it comes out at 0.9 A; the real panel draws about
+  35% less than that arithmetic predicts.
 - The absolute ceiling, if firmware ever lit all 256 pixels white at full
   brightness, would be over 15 A. The firmware caps global brightness at 1/4
   specifically so the supply can be sized sanely.
 
-Size for 2 A or better, tie the panel's ground to the ATtiny's ground, and inject
-power at both ends of the panel. Power budget detail:
-[hardware.md](hardware.md).
+Size for **2 A or better**, tie the panel's ground to the ATtiny's ground, and
+inject power at both ends of the panel. The measured 0.6 A leaves a 2 A supply
+mostly idle, which is deliberate headroom — raise the firmware's brightness cap
+and the current rises with it. **1 A is enough** for the firmware as shipped if
+that is what you have. Power budget detail: [hardware.md](hardware.md).
 
 ### Also useful
 

@@ -9,6 +9,7 @@
 | Panel pixel layout | `bringup/ws2812_layout_test` | ✅ 8 wide × 32 tall, pixel 0 bottom-left, serpentine upward |
 | Display — dot, colours, idle blanking | `park_perfect` | ✅ solid dot renders, colours correct, blanking works |
 | Display — green arrow band | `park_perfect` | ✅ arrow climbs in green across 260–76 cm, confirmed against a car |
+| Panel current draw | `park_perfect` | ✅ ≤ 0.6 A on a meter across the full sweep, against ~0.9 A calculated |
 | Push button field calibration | — | ❌ designed, not built |
 
 ### The green arrow band — fixed

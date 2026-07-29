@@ -122,16 +122,27 @@ Real usage is far below the worst case, because the artwork lights only a
 fraction of the panel. With global brightness capped at 1/4, the worst realistic
 frame is the orange state with the arrow fully extended — orange lights two
 channels per pixel, and 26 arrow plus 52 dot pixels come to roughly 0.62 A, plus
-the 0.26 A idle: about **0.9 A**.
+the 0.26 A idle: about **0.9 A** on paper.
+
+**Measured, the whole display never exceeds 600 mA.** That was read on a meter
+while sweeping the full distance range, so the orange-with-arrow-extended frame
+really was on the panel at the time. The calculation above is roughly 35%
+pessimistic because it uses the WS2812B datasheet's 20 mA per channel, and actual
+dies draw less. Take the measurement as the number to design around, and the
+table as what the panel *could* draw if the brightness cap were removed.
 
 Design rules that follow:
 
-- The panel gets **its own 5 V supply, sized ≥ 2 A**, with grounds tied to the
-  ATtiny.
+- The panel gets **its own 5 V supply**. **2 A or better** is the recommendation.
+  Measured draw leaves that with a lot of headroom, and the headroom is worth
+  buying: current scales with the brightness cap, so a full-brightness build of
+  the same artwork would land near 1.6 A. If you are supply-constrained, 1 A
+  covers the firmware as shipped with about 40% margin.
+- Tie the panel's ground to the ATtiny's.
 - **Inject power at both ends** of the panel rather than feeding one corner.
 - Keep **bulk capacitance at the panel** — WS2812B current steps are abrupt.
 - The firmware's brightness cap is a **safety feature**, not a preference. Raising
-  it raises the current the supply must deliver.
+  it raises the current the supply must deliver, roughly in proportion.
 
 ## Sensor choice: why ultrasonic, not time-of-flight
 

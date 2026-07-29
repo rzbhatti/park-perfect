@@ -88,8 +88,10 @@ const unsigned long IDLE_PING_MS     = 300;    // slower ranging while blanked
 // ----------------------------------------------------------- brightness -----
 // Global cap: also caps panel current. At 64/255 the worst case is the orange
 // state with the arrow at full extension — 26 arrow + 52 dot pixels lighting
-// two channels each, roughly 0.62 A, plus the panel's ~0.26 A idle: ~0.9 A.
-// The solid dot costs about 0.4 A more than the ring it replaced.
+// two channels each, roughly 0.62 A, plus the panel's ~0.26 A idle: ~0.9 A on
+// paper. Measured on hardware, that frame draws no more than 0.6 A; the
+// datasheet's 20 mA per channel is about 35% pessimistic. Raising this constant
+// raises current roughly in proportion — full brightness would be ~1.6 A.
 const uint8_t BRIGHTNESS = 64;
 #define SC(v) ((uint8_t)(((uint16_t)(v) * BRIGHTNESS) / 255))
 

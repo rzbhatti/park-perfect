@@ -52,8 +52,9 @@ display steady: **[docs/display-behaviour.md](docs/display-behaviour.md)**.
 ## Requirements
 
 You need an ATtiny85 "Digispark" USB board, an HC-SR04 ultrasonic sensor, a
-WS2812B 8×32 matrix, a 5 V supply rated **2 A or better** for the panel, and a
-handful of passives.
+WS2812B 8×32 matrix, a 5 V supply for the panel — **2 A recommended**, though the
+display measures under 600 mA in its worst frame, so 1 A is genuinely enough — and
+a handful of passives.
 
 On the software side: the Arduino IDE plus **ATTinyCore**. That is all —
 **no libraries to install by hand**. The one library used ships with the core.
@@ -73,7 +74,8 @@ Exact versions and the full bill of materials:
 | **P5** | power-on-reset RC (10 kΩ / 100 nF) |
 
 The panel gets its **own 5 V supply**, never the ATtiny or USB — 256 driver
-chips draw about 0.26 A before lighting a single pixel. Tie the grounds together.
+chips draw about 0.26 A before lighting a single pixel, and the lit display has
+been measured at up to 0.6 A. Tie the grounds together.
 
 Why the pins are assigned this way — including why the button works on P3 even
 though it is a USB data line, and why swapping TRIG and ECHO would break things:
@@ -115,6 +117,7 @@ archive/                   the 2023 single-LED predecessor, kept for reference
 | Panel pixel layout | ✅ verified |
 | Display — dot, colours, idle blanking | ✅ verified |
 | Display — green arrow band | ✅ verified against a car at full 260 cm range |
+| Panel current draw | ✅ measured, ≤ 0.6 A worst frame |
 | Push button field calibration | ❌ designed, not built |
 
 The headline item on the roadmap is teaching the push button to **set the
