@@ -51,6 +51,13 @@
 
 // Emits `count` bytes MSB-first as WS2812B bits. Caller must already have
 // interrupts disabled and the pin set as an output.
+//
+// Two quirks inherited verbatim from tinyNeoPixel — deliberate, do not "fix":
+// - [ptr] is post-incremented by the LD inside the asm but declared as an
+//   input-only operand. Unsound as a constraint, but the caller never uses
+//   ptr after the call, so no live value is clobbered.
+// - After the last byte the epilogue's LD reads one byte past the input
+//   array. The value is discarded and AVR has no MMU, so it cannot trap.
 static void ws2812SendBytes(const uint8_t *bytes, uint16_t count,
                             uint8_t pinMask) {
   volatile uint8_t  *port = &NEOPIXELPORT;

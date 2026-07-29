@@ -144,6 +144,15 @@ Design rules that follow:
 - The firmware's brightness cap is a **safety feature**, not a preference. Raising
   it raises the current the supply must deliver, roughly in proportion.
 
+**Check the panel during the boot window.** For about 5 s after every power-up
+the micronucleus bootloader runs before the sketch, so nothing has blanked the
+panel yet and `DIN` floats behind its 330 Ω resistor. Genuine WS2812B dies
+normally power up dark, but some clones light random pixels at **full
+brightness** — outside the cap the supply sizing assumes. Power-cycle the
+assembled rig and watch the first 5 s: if garbage appears, add a ~10 kΩ
+pull-down from `DIN` to ground at the panel end to keep the line defined while
+the MCU is not driving it.
+
 ## Sensor choice: why ultrasonic, not time-of-flight
 
 A VL53L0X/VL53L1X laser sensor would be more precise, and was rejected anyway.
@@ -158,3 +167,14 @@ particles, and the transducer's own vibration helps shed what lands on it. For a
 device that should be bolted to a garage wall and then ignored for years, that
 robustness matters more than millimetre accuracy. Reading a car to ±2 cm is
 plenty.
+
+### Temperature — a known, accepted error source
+
+The firmware converts echo time to distance with a fixed constant, but the
+speed of sound drifts about **0.17% per °C**. Over a garage's seasonal range
+(−10 °C to +35 °C) readings shift by roughly ±2–3%, which is ±1 cm at the stop
+point and up to ~7 cm at the 260 cm far threshold. The 10 cm stop band absorbs
+this by design; no compensation is warranted. Separately, HC-SR04 transducers
+lose sensitivity near and below freezing, so winter may bring back the weak,
+intermittent far-range echoes noted in [roadmap.md](roadmap.md) — if the green
+band gets flaky only in cold weather, suspect the season before the firmware.

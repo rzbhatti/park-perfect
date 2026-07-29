@@ -65,10 +65,25 @@ the value with a magic byte and a checksum, so a blank EEPROM — all `0xFF` on 
 fresh chip — is recognised as "never calibrated" and falls back to the compiled
 default rather than reading 255 cm as a setting.
 
+The checksum is the *primary* defence, not belt-and-braces: an EEPROM write
+during a supply sag can corrupt the cell, boards of this class commonly ship
+with brown-out detection fused off, and with no ISP header the fuses cannot be
+changed through the bootloader. A corrupted record must therefore be *detected*
+and discarded, because it cannot be prevented.
+
 **Suspend idle blanking during calibration**, or the panel goes dark 10 s into the
 very procedure that needs it visible.
 
 **Debounce** in firmware, ~20 ms; there is no hardware debounce.
+
+**Poll the button in a chunked wait, or presses will be missed.** The v1 loop
+sleeps in a single `delay()` — up to 300 ms while the panel is blanked — and
+`pulseIn` blocks for up to 25 ms, so a normal 100–200 ms press can land
+entirely inside a sleep and vanish. Replace the one big delay with 10–20 ms
+steps that poll SW1; the same tick gives debounce and long-press timing a
+natural time base. A pin-change interrupt would also work (the ISR only sets a
+flag, and the 8 ms interrupts-off frame push merely delays it), but the
+chunked wait keeps the design ISR-free.
 
 **Mind the USB pin.** P3 is USB D−. Holding SW1 down blocks USB enumeration, so
 the button must not be pressed while uploading or during the first ~5 s after
@@ -89,6 +104,13 @@ Not yet decided.
 
 ## Further out
 
+- **Watchdog timer.** Standard practice for an unattended 24/7 device, though
+  the exposure is small — every path through the v1 loop is bounded
+  (`pulseIn` always has a timeout). One caveat before adopting: after a WDT
+  reset the AVR restarts with the watchdog still running at 16 ms, and the
+  micronucleus bootloader sits between reset and `setup()` — verify the
+  installed bootloader disables the WDT early, or a single watchdog fire
+  becomes a reset loop.
 - **Enclosure and mounting.** Nothing designed yet. The sensor needs a clear line
   of sight to the car; the panel wants to be at eye level from the driver's seat.
 - **Brightness control.** The global cap is a compile-time constant. A garage that

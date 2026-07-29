@@ -95,10 +95,11 @@ const unsigned long IDLE_PING_MS     = 300;    // slower ranging while blanked
 const uint8_t BRIGHTNESS = 64;
 #define SC(v) ((uint8_t)(((uint16_t)(v) * BRIGHTNESS) / 255))
 
-// WS2812B wire order is green, red, blue.
-uint8_t COLOUR_GREEN[3]  = { SC(255), SC(0),   SC(0) };
-uint8_t COLOUR_ORANGE[3] = { SC(150), SC(255), SC(0) };
-uint8_t COLOUR_RED[3]    = { SC(0),   SC(255), SC(0) };
+// WS2812B wire order is green, red, blue. Kept in RAM (not PROGMEM) because
+// the driver's asm reads colour bytes with LD.
+const uint8_t COLOUR_GREEN[3]  = { SC(255), SC(0),   SC(0) };
+const uint8_t COLOUR_ORANGE[3] = { SC(150), SC(255), SC(0) };
+const uint8_t COLOUR_RED[3]    = { SC(0),   SC(255), SC(0) };
 
 enum Zone : uint8_t { ZONE_GREEN, ZONE_ORANGE, ZONE_RED };
 
@@ -134,6 +135,7 @@ uint8_t shownFrame[FRAME_BYTES];
 const uint8_t *shownColour = NULL;
 
 int  filtered   = NO_ECHO_CM;   // EMA of the median readings
+int  snapCandidate = -1;        // snap-worthy reading awaiting a second vote
 bool haveFilter = false;
 Zone zone       = ZONE_GREEN;
 bool pointUp    = true;         // approaching by default on power-up
@@ -251,12 +253,27 @@ static void updateFilter(int measured) {
   }
   // Appearing, disappearing, or a large jump: snap. Sliding across a gap that
   // big would parade the display through zones the car was never in.
+  //
+  // But never on one reading alone. Dropouts crowd the 3-sample window exactly
+  // when the car is far away, and the median over one valid reading is a single
+  // vote — so a lone spurious echo (multipath, HVAC, another vehicle's sensor)
+  // would otherwise repaint the panel for a frame and flip the arrow. A
+  // snap-worthy reading is held as a candidate; the snap fires only when the
+  // next reading agrees with it within SNAP_CM. Genuine appearance costs one
+  // extra ping (20-60 ms), invisible at walking speed.
   const int delta = measured - filtered;
   if (measured == NO_ECHO_CM || filtered == NO_ECHO_CM ||
       delta > SNAP_CM || delta < -SNAP_CM) {
-    filtered = measured;
+    const int agree = measured - snapCandidate;
+    if (snapCandidate >= 0 && agree <= SNAP_CM && agree >= -SNAP_CM) {
+      filtered      = measured;
+      snapCandidate = -1;
+    } else {
+      snapCandidate = measured;   // hold filtered until a second vote agrees
+    }
     return;
   }
+  snapCandidate = -1;
 
   int step = delta / 4;
   if (step == 0 && delta != 0) step = (delta > 0) ? 1 : -1;
@@ -265,19 +282,26 @@ static void updateFilter(int measured) {
 
 // ------------------------------------------------------- state machine ------
 // Hysteresis is applied on the way out of a zone only, so a car hovering on a
-// boundary settles instead of flickering.
+// boundary settles instead of flickering. A snap can cross two zones in one
+// update (a car appearing already in the red band), so step the machine up to
+// twice — the longest possible chain — and the first frame drawn after a snap
+// already wears the right colour.
 static void updateZone() {
-  switch (zone) {
-    case ZONE_GREEN:
-      if (filtered <= YELLOW_CM) zone = ZONE_ORANGE;
-      break;
-    case ZONE_ORANGE:
-      if (filtered <= RED_CM) zone = ZONE_RED;
-      else if (filtered > YELLOW_CM + HYST_CM) zone = ZONE_GREEN;
-      break;
-    case ZONE_RED:
-      if (filtered > RED_CM + HYST_CM) zone = ZONE_ORANGE;
-      break;
+  for (uint8_t pass = 0; pass < 2; pass++) {
+    const Zone before = zone;
+    switch (zone) {
+      case ZONE_GREEN:
+        if (filtered <= YELLOW_CM) zone = ZONE_ORANGE;
+        break;
+      case ZONE_ORANGE:
+        if (filtered <= RED_CM) zone = ZONE_RED;
+        else if (filtered > YELLOW_CM + HYST_CM) zone = ZONE_GREEN;
+        break;
+      case ZONE_RED:
+        if (filtered > RED_CM + HYST_CM) zone = ZONE_ORANGE;
+        break;
+    }
+    if (zone == before) break;
   }
 }
 

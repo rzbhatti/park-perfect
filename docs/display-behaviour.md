@@ -169,9 +169,20 @@ report "nothing there". Three valid readings give the median; two give the
 *nearer* of the pair, since under-reporting distance is the safe direction for a
 parking aid to err; one is used as-is; zero means no target.
 
-**3. Snap on appearance, disappearance, or a jump over 40 cm.** The smoothing
-filter is for noise, not for crossing gaps. Sliding from "nothing" down to a real
-reading paraded the display through green and orange on its way to the truth.
+**3. Snap on appearance, disappearance, or a jump over 40 cm — confirmed by a
+second reading.** The smoothing filter is for noise, not for crossing gaps.
+Sliding from "nothing" down to a real reading paraded the display through green
+and orange on its way to the truth.
+
+A snap is never taken on one reading alone. Dropouts crowd the 3-sample window
+exactly when the car is far away, and a median over one valid reading is a
+single vote — a lone spurious echo (multipath, HVAC, another vehicle's sensor)
+would repaint the panel for a frame and flip the arrow. So a snap-worthy
+reading is held as a candidate, and the snap fires only when the next reading
+agrees with it within 40 cm. Genuine appearance costs one extra ping
+(20–60 ms), invisible at walking speed. "Target disappeared" was already a
+3-vote decision — the sample stage reports no-echo only when all three window
+slots failed — and confirmation adds one more ping on top.
 
 **4. Exponential moving average**: `d += (m - d) / 4`. One byte of state, no
 array, no sort. Integer division truncates, so when `m != d` but the quotient
