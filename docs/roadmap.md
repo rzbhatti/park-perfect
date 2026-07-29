@@ -48,10 +48,13 @@ The full behaviour is specified in
 [display-behaviour.md](display-behaviour.md#field-calibration). Design
 decisions as built:
 
-1. **Long press (2 s)** enters calibration mode. The **whole display turns
-   blue** — the one-colour-per-frame driver means the arrow is blue too, which
-   turns out to be a better mode indicator than a blue dot alone. The arrow
-   keeps tracking live distance.
+1. **Long press (2 s)** enters calibration mode: a **blue disk in the bottom
+   8×8**. First draft lit the whole artwork blue with the arrow still
+   tracking; changed to the bottom disk — blue is used nowhere else AND the
+   bottom block is never lit in normal operation, so the mode reads
+   instantly, and 52 pixels on one channel draw only ~0.1 A. The cost is not
+   seeing the sensor track during calibration; the red-flash rejection covers
+   the case where it cannot see the car.
 2. **Capture semantics: the perfect spot, not the too-close limit.** The
    captured distance becomes the *centre* of the stop band (solid red at
    +6 cm, blink at −5 cm — the same 11 cm band v1 shipped). Capturing the
@@ -82,7 +85,7 @@ power-up. Worth a label inside the enclosure.
 
 1. Power-cycle with a blank EEPROM → behaves exactly like v1 (red at 36 cm,
    blink at 25 cm).
-2. Hold SW1 2 s → whole display blue, arrow tracks a moving target.
+2. Hold SW1 2 s → blue disk appears in the bottom 8×8.
 3. Wait 30 s in blue mode → back to normal, nothing changed.
 4. Target at ~50 cm, enter calibration, short press → 3 blue flashes; solid
    red should now begin ~56 cm, blinking ~45 cm.

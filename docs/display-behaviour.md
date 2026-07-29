@@ -209,19 +209,19 @@ flight time plus reverberation decay, which caps this sensor around 30–40 Hz.
 
 SW1 sets the stop distance in the field, with no computer attached:
 
-1. **Hold SW1 for 2 s.** The whole display turns **blue** — a colour used
-   nowhere else, so the mode is unmistakable. The arrow keeps tracking live
-   distance, so you can see the sensor reading the car. (The display driver
-   draws one colour per frame, which is why everything is blue, not just the
-   dot.)
+1. **Hold SW1 for 2 s.** A **blue disk fills the bottom 8×8** of the panel.
+   Blue is a colour used nowhere else, and nothing ever lights the bottom
+   block in normal operation, so the mode is doubly unmistakable — and at
+   52 pixels on a single channel it draws only ~0.1 A. Ranging continues
+   underneath; the panel just doesn't show it while in this mode.
 2. **Park the car at the perfect spot** — where it should sit day-to-day.
 3. **Short-press.** The current filtered distance becomes the centre of the
    stop band: solid red begins 6 cm farther out, blinking 5 cm closer in. The
-   value is saved to EEPROM and survives power cycles. The dot flashes **blue
-   three times** to confirm.
-4. A capture with no echo, or outside **10–100 cm**, is rejected: the dot
-   flashes **red three times** and the old value is kept. (A mis-capture that
-   stored 400 cm would leave the device alarming forever.)
+   value is saved to EEPROM and survives power cycles. The bottom disk flashes
+   **blue three times** to confirm.
+4. A capture with no echo, or outside **10–100 cm**, is rejected: the bottom
+   disk flashes **red three times** and the old value is kept. (A mis-capture
+   that stored 400 cm would leave the device alarming forever.)
 5. **30 s without a press**, or another 2 s hold, exits without changing
    anything.
 

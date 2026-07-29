@@ -25,8 +25,8 @@
  *   No change for 10 s blanks the panel; any movement wakes it.
  *
  * Field calibration (v2):
- *   Hold SW1 for 2 s: the whole display turns blue (calibration mode), the
- *   arrow keeps tracking. Park the car at the PERFECT spot and short-press:
+ *   Hold SW1 for 2 s: a blue disk fills the BOTTOM 8x8 (calibration mode) —
+ *   a block nothing else ever lights. Park at the PERFECT spot, short-press:
  *   that distance becomes the centre of the stop band — solid red starts
  *   6 cm beyond it, blinking 5 cm inside it — and is saved to EEPROM.
  *   3 blue flashes = saved; 3 red flashes = rejected (no echo or outside
@@ -275,14 +275,19 @@ static void setPixelBit(uint16_t index) {
   frame[index >> 3] |= (uint8_t)(1 << (index & 7));
 }
 
-static void drawDot() {
+// The 8x8 disk with its bottom row at firstY. The proximity dot lives at the
+// top (firstY = 24); calibration mode shows the same disk at the bottom
+// (firstY = 0), a block nothing else ever lights.
+static void drawDisk(uint8_t firstY) {
   for (uint8_t i = 0; i < 8; i++) {
     const uint8_t mask = DOT_ROWS[i];
     for (uint8_t x = 0; x < 8; x++) {
-      if (mask & (uint8_t)(1 << x)) setPixelBit(xyToIndex(x, DOT_FIRST_Y + i));
+      if (mask & (uint8_t)(1 << x)) setPixelBit(xyToIndex(x, firstY + i));
     }
   }
 }
+
+static void drawDot() { drawDisk(DOT_FIRST_Y); }
 
 // tipRow is 1-based; 0 means "no arrow". Clipped to rows 1..24 either way up,
 // so a downward arrow at the top has its body truncated rather than running
@@ -490,12 +495,13 @@ static void pushFrame(const uint8_t *colour) {
 }
 
 // ---------------------------------------------------- calibration actions ---
-// Feedback: flash just the dot n times. Blocking is fine here — nothing else
-// needs servicing during a sub-second confirmation flash.
-static void flashDot(const uint8_t *colour, uint8_t n) {
+// Feedback: flash the bottom disk — the calibration indicator itself — n
+// times. Blocking is fine here; nothing else needs servicing during a
+// sub-second confirmation flash.
+static void flashBottomDisk(const uint8_t *colour, uint8_t n) {
   for (uint8_t k = 0; k < n; k++) {
     for (uint8_t i = 0; i < FRAME_BYTES; i++) frame[i] = 0;
-    drawDot();
+    drawDisk(0);
     pushFrame(colour);
     delay(150);
     for (uint8_t i = 0; i < FRAME_BYTES; i++) frame[i] = 0;
@@ -509,13 +515,13 @@ static void tryCapture() {
     stopCm = filtered;
     applyThresholds();
     saveStopCm();
-    flashDot(COLOUR_BLUE, 3);          // saved
+    flashBottomDisk(COLOUR_BLUE, 3);   // saved
     calibMode = false;
   } else {
     // No echo, or outside the sane window: keep the old value. A mis-capture
     // that stored 400 cm would leave the device alarming forever, with no way
     // back but a reflash — this check matters more than it looks.
-    flashDot(COLOUR_RED, 3);           // rejected
+    flashBottomDisk(COLOUR_RED, 3);    // rejected
     calibEnterMs = millis();           // restart the 30 s window, stay in mode
   }
 }
@@ -567,11 +573,11 @@ void loop() {
 
   const uint8_t *colour = COLOUR_GREEN;
   if (calibMode) {
-    // Whole display blue — the streaming driver draws one colour per frame,
-    // and blue appears nowhere else, so the mode is unmistakable. The arrow
-    // keeps tracking live distance so you can see the sensor reading the car.
-    drawDot();
-    drawArrow(tipForDistance(filtered), pointUp);
+    // A blue disk in the BOTTOM 8x8: blue appears nowhere else and nothing
+    // ever lights the bottom block in normal operation, so the mode is doubly
+    // unmistakable — and 52 pixels on one channel draw only ~0.1 A. Ranging
+    // continues underneath; the capture uses the live filtered distance.
+    drawDisk(0);
     colour = COLOUR_BLUE;
   } else if (!blanked) {
     // Only the dot blinks; the arrow stays lit so the direction cue survives.
