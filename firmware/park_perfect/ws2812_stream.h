@@ -99,7 +99,9 @@ static void ws2812SendBytes(const uint8_t *bytes, uint16_t count,
      "brne 1b"                 "\n"   // 2    if (i) -> byte  (T = 20)
     : [port]  "+e" (port),
       [byte]  "+r" (b),
-      [bit]   "+r" (bit),
+      [bit]   "+d" (bit),   // "d" (r16-r31), not "r": the LDI above physically
+                            // cannot address r0-r15. With "r" this only ever
+                            // assembled by allocation luck (found 2026-07-31).
       [next]  "+r" (next),
       [count] "+w" (i)
     : [ptr]    "e" (ptr),

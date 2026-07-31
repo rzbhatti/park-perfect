@@ -7,23 +7,51 @@ Two files:
 | `firmware/park_perfect/park_perfect.ino` | sensing, filtering, state machine, drawing |
 | `firmware/park_perfect/ws2812_stream.h` | the WS2812B driver |
 
-Footprint: **4296 bytes of flash (65%)** and **158 bytes of RAM (30%)** of the
+Footprint: **4632 bytes of flash (70%)** and **173 bytes of RAM (33%)** of the
 ATtiny85's 6586 usable bytes and 512 bytes respectively.
 
 ## The main loop
 
 ```
 button events  ->  calibration state machine
-ping once      ->  rolling median  ->  jump-confirmation gate
+ping once      ->  rolling median  ->  trend-confirmation gate
                ->  display value (unsmoothed) + idle average (EMA, idle only)
                ->  zone + direction + idle timers
                ->  build 32-byte bitmap  ->  push to panel only if it changed
-               ->  awake:   wait the range-dependent gap, polling the button
-                            in 10 ms steps
+                                            (or the 1 s anti-glitch refresh)
+               ->  awake:   wait the range-dependent gap MINUS the paint time
+                            just spent, polling the button in 10 ms steps
                ->  blanked: power-down sleep until the watchdog's ~0.25 s tick
                             or a button press; a suspicious reading pings again
                             at 60 ms instead of sleeping
 ```
+
+Painting is free: the reverb gap the sensor demands (≥20 ms) starts when the
+echo dies, and the paint (≤7.5 ms) is served inside it, so the loop period is
+just echo + gap. The gap itself is keyed to the nearer of the newest reading
+and the displayed value, so a display catching up after a jump never slows
+its own pings.
+
+## Painting: truncation and the 1 s refresh
+
+Two 2026-07-31 refinements around `pushFrame()`:
+
+**Truncated frames.** A WS2812B chain latches what it received; pixels given
+no data keep showing their previous frame. The dot happens to occupy the END
+of the chain (pixels 192–255), so when only the arrow moved — same colour,
+identical dot bytes — only the first 192 pixels are streamed and the dot
+holds itself. That trims the paint, and its interrupts-off blackout, from
+7.45 ms to 5.58 ms on the most common frame of all: the arrow tracking a
+moving car.
+
+**The 1 s full refresh.** Truncation has a side effect: a pixel corrupted by
+a one-off stream glitch (a supply step or DIN noise slipping the bit phase —
+seen in the field as a lone blue pixel, a green byte landing in a blue slot)
+can *persist* in the never-repainted region instead of self-healing on the
+next frame. So a full 256-pixel stream is forced at least once per second,
+even when the picture is static, bounding any glitch's lifetime at ~1 s. It
+costs one 7.45 ms paint per second, hidden inside the gap like all painting —
+zero effect on the loop period.
 
 Filtering and thresholds are specified in
 [display-behaviour.md](display-behaviour.md). Everything tunable is a named
@@ -62,7 +90,17 @@ into a wait. Debounce is 3 agreeing samples (30 ms). A long press fires its
 event *while still held* at the 2 s mark, so entering calibration gives
 immediate visual feedback; the following release is swallowed. All button
 *logic* is polled; no state is touched from interrupt context, so there is
-nothing to race with the ~8 ms interrupt-off window of every frame push.
+nothing to race with the interrupt-off window of every frame push.
+
+**The button arms only after it is first seen released** (three consecutive
+HIGH samples). P3 is USB D−, and at power-up that line is not the firmware's
+alone: with the board powered from its 5 V pin and the USB port open, the
+board's VBUS-referenced 1.5 kΩ "pull-up" actually drags the pin low
+(measured 2.8 V — below the 3.0 V HIGH threshold), which read as a 2 s hold
+and dropped the device into calibration on boot. Arming makes that failure
+mode an inert button instead of phantom calibration; the electrical fix is a
+10 kΩ pull-up from P3 to the 5 V rail — see
+[hardware.md](hardware.md#the-push-button-works-on-p3-because-it-is-d).
 
 ## Low-power idle
 
@@ -150,6 +188,13 @@ The compiled output was checked against the disassembly to confirm the timing
 survives optimisation — 20 cycles on both the bit path and the byte-boundary
 path. `rol` assembles as `adc rN,rN`, which is the same instruction at the same
 one cycle.
+
+One latent bug was found and fixed on 2026-07-31: the `[bit]` operand was
+constrained `"+r"` (any register) although the `ldi` that reloads it can only
+address r16–r31 — it had only ever assembled by register-allocation luck, and
+a caller-side change broke the spell. The constraint is now `"+d"`. That
+changes which register the same instructions use, not the instruction
+sequence; the disassembly was re-verified at 20 cycles on both paths.
 
 **If you modify that loop, disassemble and count cycles again.** A wrong count
 does not fail to compile; it produces a panel that flickers, shows wrong colours,

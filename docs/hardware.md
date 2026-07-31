@@ -47,9 +47,28 @@ That has consequences:
 
 P3's 1.5 kΩ pull-up to +5 V is already there for USB. A normally-open switch to
 ground therefore idles HIGH and reads LOW when pressed, with **no external
-resistor needed**. The zener holds the idle level near 3.6 V, comfortably above
-the ATtiny's 3.0 V HIGH threshold at 5 V VCC. Enabling `INPUT_PULLUP` as well
-does no harm; the external 1.5 kΩ dominates, and a press draws about 3.3 mA.
+resistor needed** — *when the board is powered over USB*. The zener holds the
+idle level near 3.6 V, comfortably above the ATtiny's 3.0 V HIGH threshold at
+5 V VCC. Enabling `INPUT_PULLUP` as well does no harm; the external 1.5 kΩ
+dominates, and a press draws about 3.3 mA.
+
+**The 1.5 kΩ is VBUS-referenced — powering from the 5 V pin needs one extra
+resistor (found the hard way, 2026-07-31).** On this board the 1.5 kΩ pull-up
+goes to the USB connector's VBUS rail, not the 5 V rail. Power the board
+through its 5 V pin with the USB-C port open and that rail is dead: the
+"pull-up" becomes a leakage path that drags P3 down against the ATtiny's weak
+~35 kΩ internal pull-up. Measured on hardware: **P3 idles at 2.8 V — below
+the 3.0 V HIGH threshold** — so the firmware reads a permanently pressed
+button. (The first symptom was the device booting itself into calibration
+mode; firmware now refuses to register the button until it has first been
+seen released, so the failure mode is an inert button rather than phantom
+calibration.) The fix: **a 10 kΩ pull-up from P3 to the 5 V rail.** Against
+the measured ~45 kΩ drag it lifts the idle level to ~4.2 V (≥3.9 V across the
+internal pull-up's tolerance range), a press still reads 0 V, and it is
+upload-safe — during USB flashing it merely parallels the 1.5 kΩ to ~1.3 kΩ,
+still a valid low-speed pull-up. Powering the board through the USB-C
+connector instead also works and needs no parts; the 10 kΩ was chosen to keep
+the 5 V-pin wiring.
 
 Two rules follow:
 

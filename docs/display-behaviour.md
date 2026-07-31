@@ -24,7 +24,7 @@ Distances are the car-to-sensor range.
 | 76 cm (~2.5 ft) | **orange** | row 16 | orange |
 | 76 → 36 cm | orange | row 16 → 24 | orange |
 | 36 → 26 cm (14–10 in) | **red**, steady — *stop here* | row 24 (held) | red |
-| ≤ 25 cm (10 in) | **red, blinking at 2 Hz** — *back out* | row 24 (held) | red, steady |
+| ≤ 25 cm (10 in) | **red scared face, blinking at 2 Hz** — *back out* | row 24 (held) | red, steady |
 
 The arrow and the dot always share a colour.
 
@@ -127,18 +127,21 @@ of the red zone shows a downward red arrow, then orange, then green.
 
 **Direction detection needs a deadband**, or sensor noise would flip the arrow
 back and forth while the car sits still. The firmware holds an anchor distance:
-direction becomes *approaching* once the distance falls 5 cm below the
-anchor, *leaving* once it rises 5 cm above, and the anchor resets on each change.
-(The deadband was 3 cm while the display value was smoothed; it faces raw
-median jitter of ±2–3 cm since 2026-07-31, so it widened to 5 cm — still
-crossed almost instantly by genuine reversing.)
+direction changes once the distance moves past the anchor by the deadband, and
+the anchor then resets. The deadband **scales with range — 5 cm + distance/20**
+(~6 cm at the stop point, ~15 cm at 2 m) — because the sensor's jitter scales
+with range too (~1–2 % of distance): a flat 5 cm band was fine near the wall
+but flapped the arrow on a car parked at ~2 m (field observation 2026-07-31).
+At ~3× the noise at every range, a genuine back-out at even 0.5 m/s still
+flips the arrow within ~0.3 s.
 Inside the deadband the last direction is held, so a stationary car keeps the
 arrow it last showed. On power-up, before any movement, the direction defaults to
 *approaching*.
 
 ## Dot shape
 
-A **solid disk** filling rows 25–32, in every state. 52 lit pixels.
+A **solid disk** filling rows 25–32 in the green, orange, and steady-red
+states. 52 lit pixels.
 
 ```
 row 32   . . # # # # . .
@@ -150,6 +153,26 @@ row 27   # # # # # # # #
 row 26   . # # # # # # .
 row 25   . . # # # # . .
 ```
+
+In the **too-close alarm** the blinking dot becomes a **scared face** — the
+same disk with wide startled eyes and an open mouth punched out as negative
+space (42 lit pixels, so the alarm keeps nearly all its brightness; dark
+features on a bright disk read better at 8×8 than line art). The shape was
+tuned by eye on the actual panel:
+
+```
+row 32   . . # # # # . .
+row 31   . # # # # # # .
+row 30   # # . # # . # #   <- eyes
+row 29   # # . # # . # #      (2 px tall)
+row 28   # # # # # # # #
+row 27   # # # . . # # #   <- mouth,
+row 26   . # . . . . # .      widening down
+row 25   . . # # # # . .
+```
+
+Same one-bitmap-one-colour render pipeline as everything else — the face is
+an alternate 8-byte table, with zero effect on any timing path.
 
 The blink phase is derived from `millis()`, not from the loop counter — the main
 loop runs at 15–30 Hz, so toggling per iteration would be an unreadable blur.
@@ -177,12 +200,24 @@ amount of averaging removes. The datasheet's blanket 60 ms is sized for the full
 4 m range, but the echo returns in `2d/c`, so close range needs far less:
 
 ```
-gap_ms = clamp(d / 4 + 15, 20, 60)
+gap_ms = clamp(d / 4 + 15, 20, 40)
 ```
 
-That is 22 ms at 30 cm, 30 ms at 60 cm, 52 ms at 150 cm, 60 ms at the limit. At
-the stop point it leaves ~20 ms of true silence after a 1.7 ms echo — a 10×
-margin — while nearly tripling the update rate where precision matters most.
+That is 22 ms at 30 cm, 30 ms at 60 cm, 40 ms from ~100 cm out. At the stop
+point it leaves ~20 ms of true silence after a 1.7 ms echo — a 10× margin.
+Three refinements from 2026-07-31, all in the service of responsiveness:
+
+- **The 40 ms far cap is an experiment** (was 60 ms): the quiet time only has
+  to cover the round trip to the farthest reflective surface in the garage
+  plus decay, not the datasheet's blanket 4 m allowance. It lifts the far-band
+  update rate from ~12.5 to ~19 Hz. If the far band flickers or shows ghost
+  readings, the constant (`GAP_MAX_MS`) goes back to 60.
+- **The gap is keyed to the nearer of the newest reading and the displayed
+  value** — a display still catching up must not slow the very pings that let
+  it catch up, and a near-jump candidate gets its confirming ping at the
+  close-range gap (~20 ms) rather than the far one.
+- **The gap clock starts when the echo dies**, and processing plus painting
+  happen inside it — see *Update rate* below.
 
 **2. Rolling median of 3, over the valid readings only.** A 3-sample sliding
 window, one new ping per loop. Discards a single dropout or spurious echo, the
@@ -196,20 +231,25 @@ report "nothing there". Three valid readings give the median; two give the
 *nearer* of the pair, since under-reporting distance is the safe direction for a
 parking aid to err; one is used as-is; zero means no target.
 
-**3. Snap on appearance, disappearance, or a jump over 40 cm — confirmed by a
-second reading.** The smoothing filter is for noise, not for crossing gaps.
-Sliding from "nothing" down to a real reading paraded the display through green
-and orange on its way to the truth.
+**3. Snap on appearance, disappearance, or a jump over 40 cm — confirmed by
+the next reading being CONSISTENT with it.** A jump is never taken on one
+reading alone: dropouts crowd the 3-sample window exactly when the car is far
+away, and a median over one valid reading is a single vote — a lone spurious
+echo (multipath, HVAC, another vehicle's sensor) would repaint the panel for a
+frame and flip the arrow. So a jump-worthy reading is held as a candidate.
 
-A snap is never taken on one reading alone. Dropouts crowd the 3-sample window
-exactly when the car is far away, and a median over one valid reading is a
-single vote — a lone spurious echo (multipath, HVAC, another vehicle's sensor)
-would repaint the panel for a frame and flip the arrow. So a snap-worthy
-reading is held as a candidate, and the snap fires only when the next reading
-agrees with it within 40 cm. Genuine appearance costs one extra ping
-(20–60 ms), invisible at walking speed. "Target disappeared" was already a
-3-vote decision — the sample stage reports no-echo only when all three window
-slots failed — and confirmation adds one more ping on top.
+What the second vote has to show changed on 2026-07-31. Originally it had to
+land within 40 cm *of the candidate* — which a fast car fails: above ~40 cm
+per sample, consecutive readings never "agree", the candidate was replaced
+every ping, and the display **froze** at its last slow value while the car
+drove through whole colour bands (the freeze only released when the car
+braked). The second vote now confirms by **trend**: it must continue in the
+candidate's direction (a real approach or retreat keeps going) or match it
+within 10 cm (a genuinely new static target). Acceptance lands on the newest
+reading and costs one extra ping at any speed; a lone spurious echo still
+dies, because it never gets a consistent successor. "Target disappeared"
+remains a 3-vote decision — the sample stage reports no-echo only when all
+three window slots failed — with confirmation on top.
 
 **4. No smoothing on the display — the accepted median drives it directly.**
 This is a deliberate 2026-07-31 reversal of the original design, which ran an
@@ -235,9 +275,15 @@ flickering.
 
 ### Update rate
 
-One ping per loop at the adaptive gap gives roughly **30 Hz near the stop point
-and 15 Hz at the far end**. Pushing a frame costs a further ~8 ms, but only when
-the picture actually changes, which at steady state it does not.
+One ping per loop at the adaptive gap gives roughly **40 Hz near the stop
+point and ~19 Hz at the far end**. Painting costs the loop **nothing**: the
+paint (5.6–7.5 ms, see [firmware.md](firmware.md)) runs inside the mandatory
+reverb gap, which is never shorter than 20 ms — so the loop period is simply
+echo time + gap. Frames are still only pushed when the picture changes.
+
+The display trails a fast-moving car by about **two loop periods
+(~60–110 ms)** at any speed — the median's one-sample lag plus the current
+reading — with no filter that a fast car can outrun.
 
 The remaining floor is physical: an independent ping cannot beat the round-trip
 flight time plus reverberation decay, which caps this sensor around 30–40 Hz.

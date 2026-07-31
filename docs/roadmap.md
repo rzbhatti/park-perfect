@@ -23,6 +23,18 @@ Three changes, flashed and confirmed working the same day (4296 B / 158 B RAM):
 | Low-power blanked idle — power-down sleep, ~0.25 s watchdog pings, button wake | wakes on approach, on button, and when backing out; clean first frame after sleep — power-down with the tuned PLL clock works in practice |
 | Lag-free display — the smoothing EMA no longer sits between sensor and panel; it survives only as the idle-detection input | display keeps up with the car at driving speed; parked car shows steady red with no direction flapping; blanking and hand-wave immunity unchanged |
 
+### Second batch, same day — responsiveness and field fixes
+
+| Change | State |
+| --- | --- |
+| Trend-confirmed jumps (the freeze fix), ping gap keyed to the newest reading, painting inside the reverb gap, 40 ms far-gap experiment | ✅ verified — no colour lag on a fast pull-in |
+| Truncated frames (dot held at chain end) + 1 s anti-glitch full refresh | ✅ flashed — bounds the one-off blue-pixel artefact seen in the field |
+| Range-scaled direction deadband (5 cm + d/20) | ✅ flashed — fixes arrow flapping on a car parked at ~2 m |
+| Scared-face alarm dot, bitmap tuned on the panel | ✅ verified |
+| Button boot-arming — press registers only after first release | ✅ verified — no more phantom calibration mode at power-up |
+| WS2812 driver `[bit]` asm constraint `"+r"` → `"+d"` (latent bug) | ✅ fixed, disassembly re-verified at 20 cycles/bit |
+| **10 kΩ pull-up, P3 → 5 V rail** — required when powering from the 5 V pin with the USB port open (P3 measured 2.8 V, below the 3.0 V HIGH threshold) | 🔧 **open: resistor to be fitted** |
+
 ### Tried and reverted the same day: 460 cm (15 ft) green onset
 
 The onset was pushed ~15% past the HC-SR04's 400 cm rating, betting on a

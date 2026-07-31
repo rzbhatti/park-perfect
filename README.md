@@ -77,7 +77,7 @@ Exact versions and the full bill of materials:
 | **P0** | WS2812B `DIN`, through a 330 Ω resistor |
 | **P1** | HC-SR04 `TRIG` |
 | **P2** | HC-SR04 `ECHO` |
-| **P3** | SW1, push button to GND — field calibration |
+| **P3** | SW1, push button to GND — field calibration. Powering from the 5 V pin (USB port open)? Add a **10 kΩ pull-up from P3 to 5 V** — see [docs/hardware.md](docs/hardware.md) |
 | **P4** | nothing — reserved, it is USB D+ |
 | **P5** | power-on-reset RC (10 kΩ / 100 nF) |
 
@@ -154,6 +154,11 @@ archive/                   the 2023 single-LED predecessor, kept for reference
 | Arrow entrance — fully formed within 25 cm of onset | ✅ verified |
 | Low-power blanked idle — WDT sleep (0.25 s tick), button wake | ✅ verified |
 | Lag-free display — no smoothing between sensor and panel | ✅ verified — tracks the car at driving speed |
+| Trend-confirmed jumps, tuned ping gaps, painting inside the reverb gap | ✅ verified — no colour lag on a fast pull-in |
+| Alarm dot is a **scared face** (bitmap tuned on the panel) | ✅ verified |
+| Anti-glitch 1 s full refresh; range-scaled direction deadband | ✅ flashed — fixes the two observed field artefacts |
+| Button boot-arming (press registers only after first release) | ✅ verified — no more phantom calibration at power-up |
+| 10 kΩ pull-up P3 → 5 V (needed when powering from the 5 V pin) | 🔧 hardware fix chosen, resistor to be fitted |
 | Green onset at 460 cm (15 ft) | ❌ tried, reverted — the sensor cannot range a car past its 400 cm rating |
 
 Every feature is built and verified on hardware. What remains is
@@ -180,12 +185,17 @@ parts, all covered in [docs/firmware.md](docs/firmware.md):
   or the first reading that hints the car moved.
 
 - **The display is unsmoothed on purpose.** The rolling median rejects
-  outliers and a two-reading confirmation gates big jumps, but no averaging
-  sits between the sensor and the panel — a moving car outruns any smoothing
-  filter. The one EMA in the firmware exists solely to decide the car is
-  still, for idle blanking.
+  outliers and a trend-confirmation gates big jumps (the next reading must
+  *continue the same way*, so a fast car passes and a stray echo fails), but
+  no averaging sits between the sensor and the panel — a moving car outruns
+  any smoothing filter. The one EMA in the firmware exists solely to decide
+  the car is still, for idle blanking.
+- **Painting is free.** The sensor demands ≥20 ms of acoustic quiet between
+  pings anyway; the frame push (≤7.5 ms) runs inside that gap, and when only
+  the arrow moved, the stream stops at pixel 192 and the dot — parked at the
+  end of the chain — simply holds its previous state.
 
-Total cost: 4296 bytes of flash (65%) and 158 bytes of RAM (30%).
+Total cost: 4632 bytes of flash (70%) and 173 bytes of RAM (33%).
 
 ## Contributing
 
