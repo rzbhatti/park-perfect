@@ -42,9 +42,14 @@ tall. The top 8×8 holds the dot; the arrow climbs the 24 rows below it.
 | 14 in → 10 in | **red**, steady — *stop here* | tip held at row 24 |
 | under 10 in | **red, blinking** — *back out* | tip held at row 24 |
 
-Back out and the arrow **flips to point downward** and walks back down, running
-the colours in reverse. Stand still for 10 seconds and the panel goes dark; move
-again and it wakes instantly.
+The arrow enters from the bottom edge and is **fully formed by ~7.7 ft**, so it
+is unmistakable from the moment the car is in range — and the display follows
+the sensor with **no smoothing lag**, so it keeps up with a car arriving at
+driving speed, not just walking speed. Back out and the arrow
+**flips to point downward** and walks back down, running the colours in
+reverse. Stand still for 10 seconds and the panel goes dark and the
+microcontroller drops into a low-power sleep, still watching; move again and it
+wakes instantly.
 
 The distances above are the defaults — the stop band is set in the field with
 the push button, no computer involved. See **[Calibrating](#calibrating)**.
@@ -142,14 +147,18 @@ archive/                   the 2023 single-LED predecessor, kept for reference
 | HC-SR04 ranging | ✅ verified |
 | Panel pixel layout | ✅ verified |
 | Display — dot, colours, idle blanking | ✅ verified |
-| Display — green arrow band | ✅ verified against a car at full 260 cm range |
+| Display — green arrow band | ✅ verified against a car at the original 260 cm range |
 | Panel current draw | ✅ measured, ≤ 0.6 A worst frame |
 | Filter — spurious-echo rejection | ✅ verified |
 | Push button field calibration | ✅ verified — blue calibration mode, EEPROM persistence |
+| Arrow entrance — fully formed within 25 cm of onset | ✅ verified |
+| Low-power blanked idle — WDT sleep (0.25 s tick), button wake | ✅ verified |
+| Lag-free display — no smoothing between sensor and panel | ✅ verified — tracks the car at driving speed |
+| Green onset at 460 cm (15 ft) | ❌ tried, reverted — the sensor cannot range a car past its 400 cm rating |
 
-Every planned v1 and v2 feature is built and verified on hardware. What
-remains is quality-of-life — enclosure, mounting, a possible watchdog — written
-up in **[docs/roadmap.md](docs/roadmap.md)**.
+Every feature is built and verified on hardware. What remains is
+quality-of-life — enclosure, mounting, a possible watchdog — written up in
+**[docs/roadmap.md](docs/roadmap.md)**.
 
 ## Notable engineering bits
 
@@ -166,7 +175,17 @@ parts, all covered in [docs/firmware.md](docs/firmware.md):
   60 ms gap is sized for 4 m; close in, the echo is back in under 2 ms. Scaling
   the gap takes the display from ~4 Hz to ~30 Hz right where precision matters.
 
-Total cost: 3988 bytes of flash (60%) and 156 bytes of RAM (30%).
+- **Blanked means asleep.** Once the panel goes dark the ATtiny power-downs
+  between watchdog-timed pings (~0.25 s apart), waking fully on a button press
+  or the first reading that hints the car moved.
+
+- **The display is unsmoothed on purpose.** The rolling median rejects
+  outliers and a two-reading confirmation gates big jumps, but no averaging
+  sits between the sensor and the panel — a moving car outruns any smoothing
+  filter. The one EMA in the firmware exists solely to decide the car is
+  still, for idle blanking.
+
+Total cost: 4296 bytes of flash (65%) and 158 bytes of RAM (30%).
 
 ## Contributing
 

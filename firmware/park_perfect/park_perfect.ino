@@ -16,13 +16,18 @@
  *   P4 stays reserved for USB D+
  *
  * Behaviour summary:
- *   > 260 cm         green dot, no arrow
- *   260 -> 76 cm     green, arrow tip climbing row 1 -> 16
+ *   > 260 cm (~8.5 ft) green dot, no arrow
+ *   260 -> 235 cm    green, arrow grows in from the bottom, fully formed at 235
+ *   235 -> 76 cm     green, arrow tip climbing row 7 -> 16
  *   76 -> 36 cm      orange, arrow tip climbing row 16 -> 24
  *   36 -> 26 cm      red, tip held at row 24 — 14 to 10 in, the "stop here" band
  *   <= 25 cm (10 in) red, and the dot BLINKS: too close, back out
  *   Backing out reverses the tip and flips the arrow to point downward.
- *   No change for 10 s blanks the panel; any movement wakes it.
+ *   The display follows the measurements directly — no smoothing lag; an
+ *   averaged copy of the distance exists only to decide "the car is still".
+ *   No change for 10 s blanks the panel; any movement wakes it. While blanked
+ *   the MCU power-downs between ~0.25 s watchdog-timed pings; a button press
+ *   or a changed reading wakes it immediately.
  *
  * Field calibration (v2):
  *   Hold SW1 for 2 s: a blue disk fills the BOTTOM 8x8 (calibration mode) —
@@ -38,6 +43,9 @@
  */
 
 #include <avr/eeprom.h>
+#include <avr/interrupt.h>
+#include <avr/sleep.h>
+#include <avr/wdt.h>
 #include "ws2812_stream.h"
 
 // ----------------------------------------------------------------- pins -----
@@ -53,7 +61,13 @@ const uint8_t  ARROW_TOP_ROW    = 24;                // rows 1..24 = arrow zone
 const uint8_t  DOT_FIRST_Y      = 24;                // row 25, 0-indexed
 
 // -------------------------------------------------- distance thresholds -----
+// FAR_CM was pushed to 460 cm (~15 ft) on 2026-07-31 — a deliberate ~15% bet
+// past the HC-SR04's 400 cm rating — and reverted the same day after failing
+// on hardware: the sensor could not range the car reliably out there. The
+// 400 cm rating is the physical limit, not a starting point for negotiation;
+// a longer green band needs a longer-range sensor, not a bigger constant.
 const int FAR_CM         = 260;  // ~8.5 ft: arrow appears at or below this
+const int ENTRY_CM       = FAR_CM - 25;   // fully formed here — see tipForDistance
 const int YELLOW_BASE_CM = 76;   // ~2.5 ft: orange onset, unless raised (below)
 const int HYST_CM        = 4;    // hysteresis either side of a colour boundary
 const int BLINK_HYST     = 3;
@@ -111,11 +125,17 @@ static void saveStopCm() {
 // way to the truth.
 const int SNAP_CM = 40;
 
+// MAX_VALID sits at the sensor's rated limit, 140 cm past FAR_CM, so a car
+// is seen (and wakes a blanked panel) well before the arrow's onset.
+// NO_ECHO_CM must always sort above MAX_VALID_CM.
 const int NO_ECHO_CM = 401;  // sentinel: sorts above every valid reading
 const int MIN_VALID_CM = 2;
 const int MAX_VALID_CM = 400;
 
-const unsigned long ECHO_TIMEOUT_US = 25000UL;  // ~4.3 m
+// Must cover pulseIn's whole budget: the wait for ECHO to rise (~1 ms) plus
+// the pulse itself (23.2 ms at MAX_VALID). A no-echo cycle, where the module
+// holds ECHO high ~38 ms, times out and reads as NO_ECHO.
+const unsigned long ECHO_TIMEOUT_US = 25000UL;
 
 // Quiet time needed after a ping before the next one, so the previous burst has
 // died away. The datasheet's blanket 60 ms is sized for the full 4 m range; the
@@ -125,7 +145,8 @@ const unsigned long ECHO_TIMEOUT_US = 25000UL;  // ~4.3 m
 //   30 cm -> 22 ms      (echo returns in 1.7 ms, so 20 ms of true silence)
 //   60 cm -> 30 ms
 //  150 cm -> 52 ms
-//  260 cm -> 60 ms
+//  180+ cm -> 60 ms     (the clamp; the gap runs AFTER the echo returns, so
+//                        even at 260 cm there is a full 60 ms of silence)
 static unsigned long pingGapFor(int d) {
   if (d < 0 || d > FAR_CM) return 60;
   long gap = (long)d / 4 + 15;
@@ -135,10 +156,19 @@ static unsigned long pingGapFor(int d) {
 }
 
 // --------------------------------------------------- motion / blanking -----
-const int           DIR_DEADBAND_CM  = 3;      // before the arrow flips
-const int           IDLE_DEADBAND_CM = 3;      // counts as "not moving"
+// The direction deadband faces RAW median jitter (±2-3 cm) now that the
+// display value is unsmoothed; 3 cm let noise flip a parked car's arrow.
+// 5 cm is still crossed almost instantly by genuine reversing.
+const int           DIR_DEADBAND_CM  = 5;      // before the arrow flips
+const int           IDLE_DEADBAND_CM = 3;      // counts as "not moving" (vs idleAvg)
 const unsigned long IDLE_BLANK_MS    = 10000;  // 10 s of stillness -> dark
-const unsigned long IDLE_PING_MS     = 300;    // slower ranging while blanked
+// While blanked the MCU power-downs between pings, woken by the watchdog
+// timer (~0.25 s, set by WDT prescaler bits in powerDownSleep) or a button
+// press (pin change). A reading that hints at movement suspends the sleeping
+// and pings again at this fast gap instead, so the snap filter gets its
+// confirming sample within one loop, not a quarter-second later — that keeps
+// wake-on-movement effectively instant for an arriving car.
+const unsigned long IDLE_CONFIRM_MS  = 60;
 
 // ----------------------------------------------------------- brightness -----
 // Global cap: also caps panel current. At 64/255 the worst case is the orange
@@ -190,7 +220,8 @@ uint8_t frame[FRAME_BYTES];
 uint8_t shownFrame[FRAME_BYTES];
 const uint8_t *shownColour = NULL;
 
-int  filtered   = NO_ECHO_CM;   // EMA of the median readings
+int  filtered   = NO_ECHO_CM;   // latest accepted median — drives the display
+int  idleAvg    = NO_ECHO_CM;   // EMA of the same readings — idle detection ONLY
 int  snapCandidate = -1;        // snap-worthy reading awaiting a second vote
 bool haveFilter = false;
 Zone zone       = ZONE_GREEN;
@@ -261,6 +292,52 @@ static void waitPoll(unsigned long ms) {
     pollButton();
     ms -= step;
   }
+}
+
+// ------------------------------------------------------ low-power idle ------
+// Wake-only stubs. Both interrupts exist purely to end sleep_cpu(); all real
+// work happens back in the main loop. They are enabled only for the duration
+// of the sleep, so they cannot land inside a frame push (interrupts are off
+// there anyway) and the polled button design is otherwise unchanged.
+ISR(WDT_vect)    {}
+ISR(PCINT0_vect) {}
+
+// Power-down sleep, ended by the watchdog interrupt after ~0.25 s or
+// immediately by an edge on SW1. Power-down stops the timers, so millis() does not advance
+// while asleep — acceptable, because everything the blanked state times
+// (blink, calibration timeout, the 10 s blank countdown itself) is inactive
+// while blanked, and lastMoveMs is re-stamped on wake-by-movement.
+//
+// The WDT is used in interrupt-only mode and disabled again before returning:
+// left enabled with WDIE clear, its next timeout would RESET the chip — and
+// per the micronucleus caveat in the docs, a watchdog reset on these boards
+// risks a reset loop. The MCUSR/WDCE dance is the datasheet's required timed
+// sequence, not decoration.
+static void powerDownSleep() {
+  GIFR  = _BV(PCIF);                        // clear any stale pin-change flag
+  PCMSK = _BV(PCINT3);                      // SW1 is the only wake pin
+  GIMSK |= _BV(PCIE);
+
+  cli();
+  wdt_reset();
+  MCUSR &= ~_BV(WDRF);
+  WDTCR = _BV(WDCE) | _BV(WDE);
+  WDTCR = _BV(WDIE) | _BV(WDP2);              // interrupt-only, ~0.25 s
+  set_sleep_mode(SLEEP_MODE_PWR_DOWN);
+  sleep_enable();
+  sei();
+  sleep_cpu();
+  sleep_disable();
+
+  cli();
+  wdt_reset();
+  MCUSR &= ~_BV(WDRF);
+  WDTCR = _BV(WDCE) | _BV(WDE);
+  WDTCR = 0;                                  // watchdog fully off again
+  sei();
+
+  GIMSK &= ~_BV(PCIE);
+  pollButton();                               // start debouncing a wake press
 }
 
 // ------------------------------------------------------------ geometry ------
@@ -358,33 +435,37 @@ static int nextSample() {
   return median3(valid[0], valid[1], valid[2]);
 }
 
-// Exponential moving average. Integer division truncates, so nudge by one when
-// the quotient rounds away — otherwise it stalls a few cm short of the target.
+// The display follows the measurements DIRECTLY — no smoothing on the value
+// that drives the tip, colours or blink. An EMA of the same readings is kept
+// separately (idleAvg) for exactly one job: deciding the car is *still*, so
+// the 10 s blanking timer is not endlessly re-armed by ±2-3 cm of raw jitter.
+// Smoothing the display itself was the original design and was reverted
+// (2026-07-31): at driving speed the ¼-per-update convergence lagged the car
+// by 20-30 cm — several arrow rows, with colour changes 150-250 ms late.
 static void updateFilter(int measured) {
   if (!haveFilter) {
     filtered   = measured;
+    idleAvg    = measured;
     haveFilter = true;
     dirAnchor  = measured;
     idleRef    = measured;
     lastMoveMs = millis();
     return;
   }
-  // Appearing, disappearing, or a large jump: snap. Sliding across a gap that
-  // big would parade the display through zones the car was never in.
-  //
-  // But never on one reading alone. Dropouts crowd the 3-sample window exactly
-  // when the car is far away, and the median over one valid reading is a single
-  // vote — so a lone spurious echo (multipath, HVAC, another vehicle's sensor)
-  // would otherwise repaint the panel for a frame and flip the arrow. A
-  // snap-worthy reading is held as a candidate; the snap fires only when the
-  // next reading agrees with it within SNAP_CM. Genuine appearance costs one
-  // extra ping (20-60 ms), invisible at walking speed.
+  // Appearing, disappearing, or a jump past SNAP_CM: accept only with a
+  // second agreeing vote. Dropouts crowd the 3-sample window exactly when the
+  // car is far away, and the median over one valid reading is a single vote —
+  // so a lone spurious echo (multipath, HVAC, another vehicle's sensor) would
+  // otherwise repaint the panel for a frame and flip the arrow. A snap-worthy
+  // reading is held as a candidate; it lands only when the next reading agrees
+  // within SNAP_CM. Genuine appearance costs one extra ping (20-60 ms).
   const int delta = measured - filtered;
   if (measured == NO_ECHO_CM || filtered == NO_ECHO_CM ||
       delta > SNAP_CM || delta < -SNAP_CM) {
     const int agree = measured - snapCandidate;
     if (snapCandidate >= 0 && agree <= SNAP_CM && agree >= -SNAP_CM) {
       filtered      = measured;
+      idleAvg       = measured;   // a confirmed jump is movement by definition
       snapCandidate = -1;
     } else {
       snapCandidate = measured;   // hold filtered until a second vote agrees
@@ -393,9 +474,14 @@ static void updateFilter(int measured) {
   }
   snapCandidate = -1;
 
-  int step = delta / 4;
-  if (step == 0 && delta != 0) step = (delta > 0) ? 1 : -1;
-  filtered += step;
+  filtered = measured;            // the display acts on this immediately
+
+  // Idle-detection EMA only. Integer division truncates, so nudge by one when
+  // the quotient rounds away — otherwise it stalls a few cm short.
+  const int drift = measured - idleAvg;
+  int step = drift / 4;
+  if (step == 0 && drift != 0) step = (drift > 0) ? 1 : -1;
+  idleAvg += step;
 }
 
 // ------------------------------------------------------- state machine ------
@@ -444,10 +530,13 @@ static void updateDirection() {
   // Inside the deadband the last direction is held.
 }
 
+// Reads idleAvg, not filtered: stillness detection needs the smoothed value,
+// or raw ±2-3 cm jitter against the 3 cm deadband would keep re-arming the
+// blank timer and the panel would rarely go dark.
 static void updateIdle() {
-  const int drift = filtered - idleRef;
+  const int drift = idleAvg - idleRef;
   if (drift > IDLE_DEADBAND_CM || drift < -IDLE_DEADBAND_CM) {
-    idleRef    = filtered;
+    idleRef    = idleAvg;
     lastMoveMs = millis();
     blanked    = false;
   } else if (!calibMode && !blanked && (millis() - lastMoveMs) > IDLE_BLANK_MS) {
@@ -457,15 +546,27 @@ static void updateIdle() {
   }
 }
 
-// Piecewise linear, so the three anchor points land exactly:
-// 260 cm -> row 1, 76 cm -> row 16, RED_CM (36 cm) -> row 24. 0 means no arrow.
+// Piecewise linear, one segment per band, so the anchor points land exactly:
+// FAR_CM (260) -> row 1, ENTRY_CM (235) -> row 7 (fully formed),
+// 76 cm -> row 16, RED_CM (36 cm) -> row 24. 0 means no arrow.
+//
+// The first segment is the entrance. At tip = 1 only two pixels of the arrow
+// exist — the rest is clipped below the panel — and the original single-segment
+// mapping left it partial for the first 74 cm of approach, so from the driver's
+// seat the arrow "appeared" far later than specified. Compressing the grow-in
+// into the first 25 cm keeps the rises-from-the-bottom entrance but has the
+// full 26-pixel arrow on screen by ENTRY_CM (~7.7 ft).
+//
 // The tip tops out exactly as the dot turns red, so "arrow fully up" and "stop
 // here" arrive together.
 static uint8_t tipForDistance(int d) {
   if (d > FAR_CM) return 0;
   if (d <= redCm) return 24;
+  if (d >= ENTRY_CM) {
+    return (uint8_t)(1 + ((long)(FAR_CM - d) * 6) / (FAR_CM - ENTRY_CM));
+  }
   if (d >= yellowCm) {
-    return (uint8_t)(1 + ((long)(FAR_CM - d) * 15) / (FAR_CM - yellowCm));
+    return (uint8_t)(7 + ((long)(ENTRY_CM - d) * 9) / (ENTRY_CM - yellowCm));
   }
   return (uint8_t)(16 + ((long)(yellowCm - d) * 8) / (yellowCm - redCm));
 }
@@ -536,6 +637,9 @@ void setup() {
   digitalWrite(PIXEL_PIN, LOW);
   digitalWrite(TRIG_PIN, LOW);
 
+  ADCSRA &= ~_BV(ADEN);   // ADC is never used; the core leaves it enabled,
+                          // which costs ~0.2 mA around the clock
+
   loadStopCm();   // calibrated stop distance, or the compiled default
 
   // Blank the panel explicitly: it powers up in an undefined state.
@@ -590,5 +694,21 @@ void loop() {
 
   if (frameChanged(colour)) pushFrame(colour);
 
-  waitPoll(blanked ? IDLE_PING_MS : pingGapFor(filtered));
+  if (blanked) {
+    // Sleep between idle pings — unless something needs a quick second look:
+    // a snap candidate (a reading that hints the scene changed) gets its
+    // confirming ping at the fast gap, and a button seen mid-press keeps the
+    // 10 ms polling alive so the debounce can finish instead of stretching
+    // across sleep cycles. NO_ECHO candidates don't count: an empty
+    // garage alternates between "no echo" and "no candidate" forever, and
+    // must not keep the MCU awake.
+    const bool btnActive = btnStable || (digitalRead(BUTTON_PIN) == LOW);
+    if (btnActive || (snapCandidate >= 0 && snapCandidate != NO_ECHO_CM)) {
+      waitPoll(IDLE_CONFIRM_MS);
+    } else {
+      powerDownSleep();
+    }
+  } else {
+    waitPoll(pingGapFor(filtered));
+  }
 }

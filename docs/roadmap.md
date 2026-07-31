@@ -13,6 +13,26 @@
 | Panel current draw | `park_perfect` | ✅ ≤ 0.6 A on a meter across the full sweep, against ~0.9 A calculated |
 | Push button field calibration | `park_perfect` | ✅ verified on hardware 2026-07-29 — blue bottom-disk mode, capture, EEPROM persistence |
 
+## Verified on hardware — 2026-07-31 batch
+
+Three changes, flashed and confirmed working the same day (4296 B / 158 B RAM):
+
+| Change | Acceptance checks (passed) |
+| --- | --- |
+| Arrow entrance compressed — fully formed within 25 cm of onset | arrow reads as *present* the moment the car crosses the onset |
+| Low-power blanked idle — power-down sleep, ~0.25 s watchdog pings, button wake | wakes on approach, on button, and when backing out; clean first frame after sleep — power-down with the tuned PLL clock works in practice |
+| Lag-free display — the smoothing EMA no longer sits between sensor and panel; it survives only as the idle-detection input | display keeps up with the car at driving speed; parked car shows steady red with no direction flapping; blanking and hand-wave immunity unchanged |
+
+### Tried and reverted the same day: 460 cm (15 ft) green onset
+
+The onset was pushed ~15% past the HC-SR04's 400 cm rating, betting on a
+car's sheet metal being reflective enough. **The range test failed** — the
+sensor could not range the car reliably at 4.6 m — and the onset is back at
+260 cm. The rating is the physical limit: a longer green band needs a
+longer-range sensor (and 20 ft / 610 cm was ruled out on physics without
+testing). Recorded so nobody re-runs this experiment expecting a different
+result.
+
 ### The green arrow band — fixed
 
 The band from 260 cm to 76 cm, where the arrow climbs in green, did not appear in
@@ -36,7 +56,9 @@ the band was first tested with; a car's broad flat panel reflects cleanly enough
 that `FAR_CM` stays at its designed 260 cm. The contingency plan — lowering
 `FAR_CM` to about 200 cm to keep the arrow's travel inside the reliable-echo
 range — proved unnecessary and is recorded here only in case a different sensor
-mounting brings the weak-echo problem back.
+mounting brings the weak-echo problem back. (2026-07-31: `FAR_CM` was briefly
+raised to 460 cm, past the sensor's rating, and reverted the same day when the
+range test failed — see above. The 260 cm verification stands.)
 
 ## Verified on hardware: push button field calibration
 
@@ -107,13 +129,15 @@ ask for.
 
 ## Further out
 
-- **Watchdog timer.** Standard practice for an unattended 24/7 device, though
-  the exposure is small — every path through the v1 loop is bounded
-  (`pulseIn` always has a timeout). One caveat before adopting: after a WDT
-  reset the AVR restarts with the watchdog still running at 16 ms, and the
-  micronucleus bootloader sits between reset and `setup()` — verify the
+- **Watchdog timer (supervisory).** Standard practice for an unattended 24/7
+  device, though the exposure is small — every path through the v1 loop is
+  bounded (`pulseIn` always has a timeout). One caveat before adopting: after
+  a WDT reset the AVR restarts with the watchdog still running at 16 ms, and
+  the micronucleus bootloader sits between reset and `setup()` — verify the
   installed bootloader disables the WDT early, or a single watchdog fire
-  becomes a reset loop.
+  becomes a reset loop. A second caveat since 2026-07-31: the WDT is now used
+  in interrupt-only mode as the sleep timer for the blanked idle, so a
+  supervisory watchdog would have to coexist with that.
 - **Enclosure and mounting.** Nothing designed yet. The sensor needs a clear line
   of sight to the car; the panel wants to be at eye level from the driver's seat.
 - **Brightness control.** The global cap is a compile-time constant. A garage that

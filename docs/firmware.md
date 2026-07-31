@@ -7,17 +7,22 @@ Two files:
 | `firmware/park_perfect/park_perfect.ino` | sensing, filtering, state machine, drawing |
 | `firmware/park_perfect/ws2812_stream.h` | the WS2812B driver |
 
-Footprint: **3988 bytes of flash (60%)** and **156 bytes of RAM (30%)** of the
+Footprint: **4296 bytes of flash (65%)** and **158 bytes of RAM (30%)** of the
 ATtiny85's 6586 usable bytes and 512 bytes respectively.
 
 ## The main loop
 
 ```
 button events  ->  calibration state machine
-ping once      ->  rolling median  ->  confirmed snap / EMA
+ping once      ->  rolling median  ->  jump-confirmation gate
+               ->  display value (unsmoothed) + idle average (EMA, idle only)
                ->  zone + direction + idle timers
                ->  build 32-byte bitmap  ->  push to panel only if it changed
-               ->  wait the range-dependent gap, polling the button in 10 ms steps
+               ->  awake:   wait the range-dependent gap, polling the button
+                            in 10 ms steps
+               ->  blanked: power-down sleep until the watchdog's ~0.25 s tick
+                            or a button press; a suspicious reading pings again
+                            at 60 ms instead of sleeping
 ```
 
 Filtering and thresholds are specified in
@@ -51,15 +56,44 @@ header the fuses cannot be changed — corruption must be detected because it
 cannot be prevented. A blank EEPROM fails the magic and reads as "never
 calibrated".
 
-**Button handling without an interrupt.** The loop's wait is a series of
-10 ms `delay()` steps, each followed by a button sample — so a press cannot
-vanish into a sleep (the blanked-idle wait is 300 ms, longer than a typical
-press). Debounce is 3 agreeing samples (30 ms). A long press fires its event
-*while still held* at the 2 s mark, so entering calibration gives immediate
-visual feedback; the following release is swallowed. A pin-change interrupt
-would also have worked, but the design is deliberately ISR-free — interrupts
-are already disabled for ~8 ms during every frame push, and a polled design
-has nothing to race with.
+**Button handling stays polled.** The loop's wait is a series of 10 ms
+`delay()` steps, each followed by a button sample — so a press cannot vanish
+into a wait. Debounce is 3 agreeing samples (30 ms). A long press fires its
+event *while still held* at the 2 s mark, so entering calibration gives
+immediate visual feedback; the following release is swallowed. All button
+*logic* is polled; no state is touched from interrupt context, so there is
+nothing to race with the ~8 ms interrupt-off window of every frame push.
+
+## Low-power idle
+
+While the panel is blanked, the loop swaps its polled wait for **power-down
+sleep**: the watchdog timer, in interrupt-only mode, wakes the MCU every
+~0.25 s for a single ping, and a **pin-change interrupt on SW1** ends
+the sleep immediately on a press. Both ISRs are empty, wake-only stubs, armed
+just before `sleep_cpu()` and disarmed right after — outside the sleep the
+design is as ISR-free as ever. Two details are load-bearing:
+
+- **The watchdog is disabled again before returning.** In interrupt mode the
+  hardware clears `WDIE` when the interrupt fires; if the WDT were left
+  running, its *next* timeout would hard-reset the chip — and on these boards
+  a watchdog reset restarts micronucleus with the WDT still live, risking a
+  reset loop. The `WDCE`-timed sequences around `WDTCR` are the datasheet's
+  requirement, not decoration.
+- **A wake press must keep the MCU awake to debounce.** The pin-change fires
+  once on the edge; a held button produces no further edges. So the sleep is
+  skipped whenever the raw pin reads pressed, letting the normal 10 ms polling
+  finish the 30 ms debounce.
+
+What it buys: awake, the MCU draws ~12 mA continuously; blanked, it is awake
+for only the ~25 ms ping in every ~0.25 s cycle (~10% duty), cutting the
+*MCU's* average to roughly 1.5 mA. The tick was 1 s originally and was
+shortened to 0.25 s for wake latency — a fast car covers two metres in a
+second, and the panel must be lit before that. What it does not buy: the dark
+panel still idles at ~260 mA (measured) — the dominant idle load, untouchable
+from firmware. The `millis()` clock freezes during each
+sleep; nothing timed is active while blanked, so nothing cares, but a future
+feature that counts wall time across blanked periods would have to account
+for it.
 
 ## The RAM problem, and how it is solved
 

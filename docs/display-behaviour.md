@@ -28,6 +28,15 @@ Distances are the car-to-sensor range.
 
 The arrow and the dot always share a colour.
 
+**A longer onset was tried and does not work.** On 2026-07-31 the onset was
+pushed to 460 cm (~15 ft) — a deliberate ~15% bet past the HC-SR04's 400 cm
+rating, on the strength of a car's sheet metal being the best reflector the
+sensor ever sees. It failed the same day's range test: the sensor could not
+range the car reliably out there, and the onset was reverted to 260 cm. Treat
+the 400 cm rating as the physical limit — a longer green band needs a
+longer-range sensor, not a bigger `FAR_CM`. (20 ft / 610 cm was ruled out on
+physics without testing.)
+
 **Only the dot blinks.** The arrow stays lit even in the alarm state, because the
 arrow is the direction cue and blanking it half the time would make the reversing
 indication hardest to read exactly when it matters most.
@@ -45,13 +54,22 @@ band inside the red zone.
 
 ## Tip position
 
-Piecewise linear, so the three anchor points land exactly:
+Piecewise linear, one segment per band, so the anchor points land exactly:
 
 ```
-260 cm -> row 1     tip = 1  + (260 - d) * 15 / 184     for  76 <= d <= 260
- 76 cm -> row 16    tip = 16 + ( 76 - d) *  8 /  40     for  36 <= d <  76
- 36 cm -> row 24    tip = 24                            for       d <  36
+260 cm -> row 1     tip = 1  + (260 - d) * 6 / 25       for 235 <= d <= 260
+235 cm -> row 7     tip = 7  + (235 - d) * 9 / 159      for  76 <= d <  235
+ 76 cm -> row 16    tip = 16 + ( 76 - d) * 8 /  40      for  36 <= d <   76
+ 36 cm -> row 24    tip = 24                            for        d <   36
 ```
+
+The first segment is the **entrance**: at `tip = 1` only two pixels of the
+arrow exist — the rest is clipped below the panel — so the mapping compresses
+the grow-in into the first 25 cm of approach, and the full 26-pixel arrow is
+on screen by 235 cm (~7.7 ft). The original spec ran a single segment across
+the whole green band, which left the arrow a partial sliver for the first
+~74 cm of approach; from the driver's seat it read as appearing several feet
+late. Field feedback (2026-07-31) prompted the compressed entrance.
 
 The tip tops out at row 24 exactly as the dot turns red, so "arrow fully up" and
 "stop here" arrive together.
@@ -72,7 +90,10 @@ tip - 6  . . # # . .      x = 3,4
 ```
 
 At `tip = 1` only the tip's two pixels are visible; the arrow is fully formed
-once the tip reaches row 7. That is the entrance as the car comes into range.
+once the tip reaches row 7. That is the entrance as the car comes into range —
+and the tip-position mapping above deliberately hurries it, reaching row 7
+within the first 25 cm so the entrance reads as an animation rather than an
+absent arrow.
 
 ### Reverse travel
 
@@ -106,8 +127,11 @@ of the red zone shows a downward red arrow, then orange, then green.
 
 **Direction detection needs a deadband**, or sensor noise would flip the arrow
 back and forth while the car sits still. The firmware holds an anchor distance:
-direction becomes *approaching* once the filtered distance falls 3 cm below the
-anchor, *leaving* once it rises 3 cm above, and the anchor resets on each change.
+direction becomes *approaching* once the distance falls 5 cm below the
+anchor, *leaving* once it rises 5 cm above, and the anchor resets on each change.
+(The deadband was 3 cm while the display value was smoothed; it faces raw
+median jitter of ±2–3 cm since 2026-07-31, so it widened to 5 cm — still
+crossed almost instantly by genuine reversing.)
 Inside the deadband the last direction is held, so a stationary car keeps the
 arrow it last showed. On power-up, before any movement, the direction defaults to
 *approaching*.
@@ -187,10 +211,23 @@ agrees with it within 40 cm. Genuine appearance costs one extra ping
 3-vote decision — the sample stage reports no-echo only when all three window
 slots failed — and confirmation adds one more ping on top.
 
-**4. Exponential moving average**: `d += (m - d) / 4`. One byte of state, no
-array, no sort. Integer division truncates, so when `m != d` but the quotient
-rounds to zero, nudge by 1 toward `m` — otherwise it stalls a few centimetres
-short and never converges.
+**4. No smoothing on the display — the accepted median drives it directly.**
+This is a deliberate 2026-07-31 reversal of the original design, which ran an
+exponential moving average (`d += (m − d) / 4`) between the median and the
+display. At walking speed the quarter-per-update convergence was invisible; at
+driving speed it lagged the car by 20–30 cm — several arrow rows, with colour
+changes arriving 150–250 ms late. The display now acts on each accepted
+reading the moment it lands.
+
+The EMA survives for exactly one job: a separate smoothed copy of the same
+readings (`idleAvg`, same `/4` step and truncation nudge) feeds **idle
+detection only**, so the 10 s blanking timer is judged against a steady value
+rather than being endlessly re-armed by ±2–3 cm of raw jitter.
+
+What the display gives up for its immediacy: raw jitter occasionally moves the
+arrow tip by a single row (the orange band maps 5 cm per row). The
+frame-push-on-change rule makes that a rare one-row twitch, accepted as the
+price of keeping up with the car.
 
 **5. Hysteresis of ~4 cm** at the green/orange and orange/red boundaries, applied
 on the way *out* of a zone, so a car hovering on a boundary settles instead of
@@ -244,15 +281,30 @@ wakes a blanked panel.
 
 ## No echo, and idle blanking
 
-**No echo** is treated the same as "beyond 260 cm" — green dot, no arrow. An
+**No echo** is treated the same as "beyond 460 cm" — green dot, no arrow. An
 earlier draft had the dot pulse to flag a sensor fault; that was dropped, because
 an empty garage legitimately produces no echo, so the pulse would run constantly
 and signal nothing.
 
 **Idle blanking:** if the filtered distance holds steady, within a small deadband,
 for **10 seconds**, the whole panel goes dark. Any larger change lights it again
-immediately. Ranging continues while blanked, at a slower ping rate to save power,
-since the sensor is the only way to notice the car moving again.
+immediately. Ranging continues while blanked, since the sensor is the only way to
+notice the car moving again — but at about **four pings per second**, with the
+MCU in **power-down sleep** between pings. The watchdog timer (~0.25 s) wakes it
+for each ping, and a button press wakes it instantly via a pin-change interrupt.
+A reading that hints the scene changed (the snap filter's candidate stage)
+suspends the sleeping and re-pings at the fast gap, so a genuine arrival or
+departure is confirmed within ~60 ms of first being seen. Valid readings reach
+the sensor's 400 cm limit while the arrow starts at 260 cm, so an arriving car
+is detected ~140 cm before the display owes it anything — the wake is
+invisible even at driving speed.
+
+Two honest caveats. First, the sleep saves MCU power only: the dark panel's 256
+driver chips idle at ~260 mA regardless, which firmware cannot touch — cutting
+that would take a high-side switch on the panel supply, and the ATtiny85 has no
+spare pin to drive one. Second, `millis()` does not advance during power-down;
+nothing the blanked state relies on is timed, so this is harmless, but it is a
+constraint on future features.
 
 Blanking applies **in all states, including the blinking alarm** — a deliberate
 choice, not an oversight. A car parked inside 10 in is stationary, so the panel
